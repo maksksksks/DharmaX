@@ -1,4 +1,6 @@
 #pragma once
+#include <stdbool.h>
+#include <stdint.h>
 #include "esp_event.h"
 #include <stdint.h>
 
@@ -7,6 +9,10 @@ ESP_EVENT_DECLARE_BASE(APP_EVENTS);
 #define ACTION_MEDIA_PLAY_PAUSE 0x10
 #define ACTION_MEDIA_NEXT       0x11
 #define ACTION_MEDIA_PREV       0x12
+#define ACTION_MEDIA_SEEK_BACK  0x13   // перемотка назад на 15 с
+#define ACTION_MEDIA_SEEK_FWD   0x14   // перемотка вперёд на 15 с
+#define ACTION_MEDIA_VOL_UP     0x15   // громкость +
+#define ACTION_MEDIA_VOL_DOWN   0x16   // громкость -
 
 typedef enum {
     EVT_NEW_NOTIFY,
@@ -35,12 +41,19 @@ typedef enum {
     EVT_STORE_EVENT_ADDED,           // -> notify_data
     EVT_STORE_EVENT_REMOVED,         // -> notify_del_data
     EVT_STORE_NEWS_ADDED,            // -> notify_data
+    EVT_STORE_NEWS_REMOVED,          // -> notify_del_data
     EVT_STORE_STEPS_UPDATED,         // -> motion_step_data_t
     EVT_STORE_BATTERY_UPDATED,       // -> battery_data_t (только при заметном изменении)
     EVT_STORE_WEATHER_UPDATED,       // -> weather_snapshot_t (см. svc_store.h)
     EVT_STORE_RSSI_UPDATED,          // -> int8_t (dBm; INT8_MIN = телефон не подключён)
     EVT_STORE_MEDIA_UPDATED,         // -> media_data_t
     EVT_STORE_PHONE_STATUS_UPDATED,  // -> phone_status_data_t
+    EVT_STORE_LINK_UPDATED,          // -> bool (BLE-связь с телефоном есть / нет)
+    EVT_STORE_TIMER_UPDATED,         // -> timer_state_t (см. svc_store.h)
+    EVT_STORE_STOPWATCH_UPDATED,     // -> stopwatch_state_t
+
+    // --- Настройки (svc_config) ---
+    EVT_CONFIG_CHANGED,              // -> svc_config_changed_t {key, value}; только при реальном изменении
 } app_event_id_t;
 
 // Данные, которые летят вместе с событием

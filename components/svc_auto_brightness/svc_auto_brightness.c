@@ -1,3 +1,4 @@
+#include "svc_config.h"
 #include "svc_auto_brightness.h"
 #include "app_events.h"
 #include "bsp_display.h"
@@ -217,6 +218,7 @@ int svc_auto_brightness_get_current(void) {
 
 void svc_auto_brightness_set_enabled(bool enabled) {
     auto_enabled = enabled;
+    svc_config_set_bool(CFG_AUTO_BRIGHTNESS, enabled);   // переживает перезагрузку
     ESP_LOGI(TAG, "Auto-brightness %s", enabled ? "ENABLED" : "DISABLED");
 }
 

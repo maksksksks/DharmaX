@@ -22,4 +22,7 @@ idf_component_register(
             drv_battery
             svc_battery_monitor
             svc_auto_brightness
+            svc_store
+            svc_timeutils
+            svc_config
 )

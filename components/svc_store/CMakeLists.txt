@@ -6,4 +6,5 @@ idf_component_register(
         esp_event 
         freertos 
         log
+        nvs_flash
 )

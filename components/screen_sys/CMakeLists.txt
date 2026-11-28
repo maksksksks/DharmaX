@@ -7,6 +7,7 @@ idf_component_register(
         lvgl
         log
         app_core
+        svc_store
         ui_resources
         ui
         app_nav

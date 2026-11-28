@@ -1,3 +1,4 @@
+#include "svc_store.h"
 #include "svc_battery_monitor.h"
 #include "app_events.h"
 #include "drv_battery.h"
@@ -27,11 +28,9 @@ static void battery_task(void *pvParameters) {
             ESP_LOGW(TAG, "Using cached battery data");
         }
 
-        // КРИЧИМ В ЭФИР (Отправляем событие)
-        battery_data_t data = {.percent = last_percent, .voltage = last_voltage};
-
-        // Отправляем данные. Таймаут 100мс (если очередь событий переполнена, просто пропускаем)
-        esp_event_post(APP_EVENTS, EVT_BATTERY_UPDATED, &data, sizeof(data), pdMS_TO_TICKS(100));
+        // Снимок всегда обновляется; событие EVT_STORE_BATTERY_UPDATED хранилище
+        // публикует само и только при заметном изменении (% или >=0.05 В)
+        store_set_battery(last_percent, last_voltage);
 
         // Спим 5 секунд (В FreeRTOS НИКОГДА не используйте delay() или vTaskDelay без pdMS_TO_TICKS)
         vTaskDelay(pdMS_TO_TICKS(5000));

@@ -2,6 +2,8 @@
 #include "ui.h"
 #include "app_nav.h"
 #include "app_events.h"
+#include "app_ui_lock.h"
+#include "svc_store.h"
 #include "esp_event.h"
 #include "esp_log.h"
 #include "svc_screen_sleep.h"
@@ -165,30 +167,37 @@ static void build_pedometer_widget(void)
 // =========================================================
 // ОБРАБОТЧИКИ СОБЫТИЙ
 // =========================================================
-static void battery_event_handler(void *arg, esp_event_base_t base, int32_t id, void *event_data)
+static void show_battery(const battery_data_t *bat)
 {
-    (void)arg; (void)base; (void)id;
-    if (ui_Label3 == NULL) return;
-    battery_data_t *bat = (battery_data_t *)event_data;
     char buf[24];
     snprintf(buf, sizeof(buf), "%d%%\n%.2fV", bat->percent, bat->voltage);
     lv_label_set_text(ui_Label3, buf);
 }
 
-static void step_event_handler(void *arg, esp_event_base_t base, int32_t id, void *event_data)
+static void show_steps(uint32_t steps)
 {
-    (void)arg; (void)base; (void)id;
-    if (ui_HomeLabelSteps == NULL) return;
-
-    motion_step_data_t *data = (motion_step_data_t *)event_data;
-    uint32_t steps = data->steps;
-
     char buf[16];
     format_steps(steps, buf, sizeof(buf));
     lv_label_set_text(ui_HomeLabelSteps, buf);
 
     uint32_t clamped = steps > STEPS_GOAL ? STEPS_GOAL : steps;
     lv_arc_set_value(ui_HomeArcSteps, (int32_t)clamped);
+}
+
+static void battery_event_handler(void *arg, esp_event_base_t base, int32_t id, void *event_data)
+{
+    (void)arg; (void)base; (void)id;
+    if (!app_ui_lock(100)) return;        // esp_event-задача: LVGL только под мьютексом (с таймаутом)
+    if (ui_Label3 != NULL) show_battery((const battery_data_t *)event_data);
+    app_ui_unlock();
+}
+
+static void step_event_handler(void *arg, esp_event_base_t base, int32_t id, void *event_data)
+{
+    (void)arg; (void)base; (void)id;
+    if (!app_ui_lock(100)) return;
+    if (ui_HomeLabelSteps != NULL) show_steps(((const motion_step_data_t *)event_data)->steps);
+    app_ui_unlock();
 }
 
 static void wrist_raise_handler(void *arg, esp_event_base_t base, int32_t id, void *event_data)
@@ -228,8 +237,14 @@ static void logic_init(void)
     lv_obj_add_event_cb(ui_ScreenHome, home_visibility_cb, LV_EVENT_SCREEN_LOADED, NULL);
     lv_obj_add_event_cb(ui_ScreenHome, home_visibility_cb, LV_EVENT_SCREEN_UNLOADED, NULL);
 
-    app_evt_subscribe(&s_sub_battery, EVT_BATTERY_UPDATED, battery_event_handler, NULL);
-    app_evt_subscribe(&s_sub_steps, EVT_MOTION_STEP_UPDATED, step_event_handler, NULL);
+    app_evt_subscribe(&s_sub_battery, EVT_STORE_BATTERY_UPDATED, battery_event_handler, NULL);
+    app_evt_subscribe(&s_sub_steps, EVT_STORE_STEPS_UPDATED, step_event_handler, NULL);
+
+    // Начальное состояние - из хранилища (экран мог быть создан позже первых измерений)
+    battery_data_t bat;
+    motion_step_data_t st;
+    if (store_get_battery(&bat)) show_battery(&bat);
+    if (store_get_steps(&st)) show_steps(st.steps);
     app_evt_subscribe(&s_sub_raise, EVT_MOTION_WRIST_RAISE, wrist_raise_handler, NULL);
     app_evt_subscribe(&s_sub_sleep, EVT_MOTION_WRIST_SLEEP, wrist_sleep_handler, NULL);
 

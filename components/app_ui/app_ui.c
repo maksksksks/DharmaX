@@ -50,13 +50,8 @@ void app_ui_init(void)
     // 1. Тема дисплея (единственное, что осталось от старого массового ui_init()).
     ui_init();
 
-    // 2. Слой данных, который обязан работать, пока экранов нет:
-    //    - ленты уведомлений / событий / новостей (карточки не должны теряться,
-    //      когда экран уничтожен);
-    //    - триггеры AOD по EVT_MOTION_WRIST_SLEEP/RAISE.
-    screen_notify_service_init();
-    screen_events_service_init();
-    screen_news_service_init();
+    // 2. Постоянные триггеры AOD (EVT_MOTION_WRIST_SLEEP/RAISE). Данные экранов
+    //    живут в svc_store и от экранов не зависят.
     screen_aod_logic_init();
 
     // 3. Навигатор: регистрируем дескрипторы и поднимаем резидентный home.

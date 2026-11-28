@@ -10,6 +10,8 @@ idf_component_register(
         ui_resources
         ui
         app_nav
+        svc_timeutils
+        svc_store
         esp_timer
         svc_vibro
 )

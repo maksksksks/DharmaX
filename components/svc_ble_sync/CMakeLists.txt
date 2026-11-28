@@ -24,6 +24,8 @@ idf_component_register(
         esp_timer
         bt
         app_core
+        svc_store
+        svc_config
         nvs_flash
         svc_vibro
         ui

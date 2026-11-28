@@ -34,6 +34,10 @@
 #include "ui_pairing_popup.h"   // show_pairing_popup/close_pairing_popup_cb теперь тут
 #include "drv_battery.h"
 #include "svc_battery_monitor.h"
+#include "svc_store.h"
+#include "svc_timeutils.h"
+#include "svc_config.h"
+#include "app_ui_lock.h"
 #include "drv_phtrz.h"
 #include "svc_auto_brightness.h"
 
@@ -237,6 +241,14 @@ void app_main(void) {
         ESP_LOGE(TAG, "Failed to create default event loop: %s", esp_err_to_name(err));
         return;
     }
+
+    // Хранилище - до любого производителя данных (батарея, BLE) и до UI
+    svc_config_init();                                   // настройки из NVS: до сервисов, которые их читают
+    svc_store_init();
+    svc_timeutils_init();
+    svc_store_load();                                    // шаги за сегодня после перезагрузки
+    svc_auto_brightness_set_enabled(svc_config_get_bool(CFG_AUTO_BRIGHTNESS));
+    app_ui_lock_set(example_lvgl_lock, example_lvgl_unlock);
 
 #if CONFIG_PM_ENABLE
     // ★ POWER: DFS + automatic light sleep. Если CONFIG_PM_ENABLE выключен в sdkconfig,

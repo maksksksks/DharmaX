@@ -1,6 +1,9 @@
 #include "screen_sys_logic.h"
 #include "ui.h"
 #include "app_events.h"
+#include "app_ui_lock.h"
+#include "svc_store.h"
+#include <string.h>
 #include "esp_event.h"
 #include "esp_log.h"
 #include <stdio.h>
@@ -11,7 +14,7 @@ static lv_obj_t *lbl_signal;
 static lv_obj_t *lbl_battery;
 static lv_obj_t *lbl_carrier;
 static lv_obj_t *lbl_connection_state;
-static app_evt_sub_t s_sub_status;
+static app_evt_sub_t s_sub_link, s_sub_rssi, s_sub_status;
 
 static void build_ui(void)
 {
@@ -56,42 +59,70 @@ static void build_ui(void)
     lv_obj_set_style_text_font(lbl_carrier, &lv_font_montserrat_20, LV_PART_MAIN);  // было _14
 }
 
-static void phone_status_handler(void *arg, esp_event_base_t base, int32_t id, void *event_data)
+// Перерисовка из хранилища: связь, RSSI и последний статус телефона. Данные не
+// теряются, пока экрана нет, поэтому после create() картинка сразу актуальна.
+static void render(void)
 {
-    (void)arg; (void)base; (void)id;
-    if (lbl_connection_state == NULL) return;
-    phone_status_data_t *ps = (phone_status_data_t *)event_data;
+    char buf[40];
+    int8_t rssi;
+    phone_status_data_t ps;
+    const bool link = store_get_link();
 
-    lv_label_set_text(lbl_connection_state, LV_SYMBOL_OK " Connected");
-    lv_obj_set_style_text_color(lbl_connection_state, lv_color_hex(UI_COLOR_ACCENT), LV_PART_MAIN);
+    if (link) {
+        if (store_get_rssi(&rssi)) snprintf(buf, sizeof(buf), LV_SYMBOL_OK " Connected  %d dBm", rssi);
+        else snprintf(buf, sizeof(buf), LV_SYMBOL_OK " Connected");
+        lv_label_set_text(lbl_connection_state, buf);
+    } else {
+        lv_label_set_text(lbl_connection_state, LV_SYMBOL_CLOSE " Not connected");
+    }
+    lv_obj_set_style_text_color(lbl_connection_state,
+                                lv_color_hex(link ? UI_COLOR_ACCENT : UI_COLOR_TEXT_SECONDARY), LV_PART_MAIN);
 
-    char buf[32];
-    if (ps->signal_percent >= 0) snprintf(buf, sizeof(buf), LV_SYMBOL_WIFI " Signal: %d%%", ps->signal_percent);
+    if (!store_get_phone_status(&ps)) {
+        memset(&ps, 0, sizeof(ps));
+        ps.signal_percent = -1;
+        ps.battery_percent = -1;
+    }
+
+    if (ps.signal_percent >= 0) snprintf(buf, sizeof(buf), LV_SYMBOL_WIFI " Signal: %d%%", ps.signal_percent);
     else snprintf(buf, sizeof(buf), LV_SYMBOL_WIFI " Signal: --");
     lv_label_set_text(lbl_signal, buf);
 
-    if (ps->battery_percent >= 0) {
+    if (ps.battery_percent >= 0) {
         snprintf(buf, sizeof(buf), "%s Battery: %d%%%s",
-                 ps->charging ? LV_SYMBOL_CHARGE : LV_SYMBOL_BATTERY_FULL,
-                 ps->battery_percent, ps->charging ? " (charging)" : "");
+                 ps.charging ? LV_SYMBOL_CHARGE : LV_SYMBOL_BATTERY_FULL,
+                 ps.battery_percent, ps.charging ? " (charging)" : "");
     } else {
         snprintf(buf, sizeof(buf), LV_SYMBOL_BATTERY_FULL " Battery: --");
     }
     lv_label_set_text(lbl_battery, buf);
 
-    snprintf(buf, sizeof(buf), LV_SYMBOL_CALL " Carrier: %s", ps->carrier[0] ? ps->carrier : "--");
+    snprintf(buf, sizeof(buf), LV_SYMBOL_CALL " Carrier: %s", ps.carrier[0] ? ps.carrier : "--");
     lv_label_set_text(lbl_carrier, buf);
+}
+
+static void store_event_handler(void *arg, esp_event_base_t base, int32_t id, void *event_data)
+{
+    (void)arg; (void)base; (void)id; (void)event_data;
+    if (!app_ui_lock(100)) return;        // таймаут обязателен, см. app_ui_lock.h
+    if (lbl_connection_state != NULL) render();
+    app_ui_unlock();
 }
 
 static void logic_init(void)
 {
     build_ui();
-    app_evt_subscribe(&s_sub_status, EVT_BLE_PHONE_STATUS_UPDATED, phone_status_handler, NULL);
+    app_evt_subscribe(&s_sub_link, EVT_STORE_LINK_UPDATED, store_event_handler, NULL);
+    app_evt_subscribe(&s_sub_rssi, EVT_STORE_RSSI_UPDATED, store_event_handler, NULL);
+    app_evt_subscribe(&s_sub_status, EVT_STORE_PHONE_STATUS_UPDATED, store_event_handler, NULL);
+    render();
     ESP_LOGI(TAG, "Sys (phone status) screen logic initialized");
 }
 
 static void logic_deinit(void)
 {
+    app_evt_unsubscribe(&s_sub_link);
+    app_evt_unsubscribe(&s_sub_rssi);
     app_evt_unsubscribe(&s_sub_status);
     lbl_signal = lbl_battery = lbl_carrier = lbl_connection_state = NULL;
 }

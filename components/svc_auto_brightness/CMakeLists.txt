@@ -6,5 +6,6 @@ idf_component_register(
         log 
         drv_phtrz
         app_core
+        svc_config
         bsp_display
 )

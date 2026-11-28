@@ -14,6 +14,8 @@ struct card_feed_s {
     lv_obj_t *container;
     uint32_t auto_delete_ms;
     lv_obj_t *active_swipe_card;
+    card_feed_remove_cb_t on_remove;   // вызывается при удалении карточки СВАЙПОМ
+    void *on_remove_ctx;
 };
 
 typedef struct {
@@ -63,7 +65,14 @@ static void swipe_delete_ready_cb(lv_anim_t *a)
 {
     lv_obj_t *card = (lv_obj_t *)a->var;
     card_user_data_t *ud = (card_user_data_t *)lv_obj_get_user_data(card);
-    if (ud) delete_card(ud->feed, card);
+    if (ud) {
+        card_feed_t feed = ud->feed;
+        char id[sizeof(ud->id)];
+        memcpy(id, ud->id, sizeof(id));
+        delete_card(feed, card);
+        // хранилище должно забыть карточку, иначе она вернётся при следующем create() экрана
+        if (feed->on_remove) feed->on_remove(id, feed->on_remove_ctx);
+    }
 }
 
 static void snap_back_ready_cb(lv_anim_t *a)
@@ -141,16 +150,6 @@ static void card_released_cb(lv_event_t *e)
 // ==========================================
 // СОЗДАНИЕ ЛЕНТЫ / КАРТОЧЕК
 // ==========================================
-// Скрытый "экран-ангар": на него переезжает лента, пока её экран уничтожен.
-// Он не загружается на дисплей, поэтому ничего не рисуется.
-static lv_obj_t *s_holder = NULL;
-
-static lv_obj_t *holder(void)
-{
-    if (s_holder == NULL) s_holder = lv_obj_create(NULL);
-    return s_holder;
-}
-
 card_feed_t card_feed_create(lv_obj_t *parent, uint32_t auto_delete_ms)
 {
     card_feed_t feed = lv_malloc(sizeof(struct card_feed_s));
@@ -171,7 +170,7 @@ card_feed_t card_feed_create(lv_obj_t *parent, uint32_t auto_delete_ms)
     return feed;
 }
 
-void card_feed_add(card_feed_t feed, const card_feed_item_t *item)
+static void add_impl(card_feed_t feed, const card_feed_item_t *item, bool scroll)
 {
     if (!feed) return;
 
@@ -247,7 +246,29 @@ void card_feed_add(card_feed_t feed, const card_feed_item_t *item)
     lv_obj_add_event_cb(card, card_pressing_cb, LV_EVENT_PRESSING, NULL);
     lv_obj_add_event_cb(card, card_released_cb, LV_EVENT_RELEASED, NULL);
 
-    lv_obj_scroll_to_y(feed->container, LV_COORD_MAX, LV_ANIM_ON);
+    if (scroll) lv_obj_scroll_to_y(feed->container, LV_COORD_MAX, LV_ANIM_ON);
+}
+
+void card_feed_add(card_feed_t feed, const card_feed_item_t *item)
+{
+    add_impl(feed, item, true);
+}
+
+void card_feed_add_quiet(card_feed_t feed, const card_feed_item_t *item)
+{
+    add_impl(feed, item, false);
+}
+
+void card_feed_scroll_to_end(card_feed_t feed)
+{
+    if (feed) lv_obj_scroll_to_y(feed->container, LV_COORD_MAX, LV_ANIM_OFF);
+}
+
+void card_feed_set_on_remove(card_feed_t feed, card_feed_remove_cb_t cb, void *ctx)
+{
+    if (!feed) return;
+    feed->on_remove = cb;
+    feed->on_remove_ctx = ctx;
 }
 
 void card_feed_remove_by_id(card_feed_t feed, const char *id)
@@ -284,26 +305,6 @@ void card_feed_clear(card_feed_t feed)
     for (int i = (int)cnt - 1; i >= 0; i--) {
         delete_card(feed, lv_obj_get_child(feed->container, i));
     }
-}
-
-card_feed_t card_feed_create_detached(uint32_t auto_delete_ms)
-{
-    return card_feed_create(holder(), auto_delete_ms);
-}
-
-void card_feed_attach(card_feed_t feed, lv_obj_t *parent)
-{
-    if (!feed || !parent) return;
-    lv_obj_set_parent(feed->container, parent);
-}
-
-void card_feed_detach(card_feed_t feed)
-{
-    if (!feed) return;
-    // Бросаем недосвайпнутую карточку: после переноса жеста уже не будет
-    feed->active_swipe_card = NULL;
-    lv_obj_add_flag(feed->container, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_set_parent(feed->container, holder());
 }
 
 void card_feed_destroy(card_feed_t feed)

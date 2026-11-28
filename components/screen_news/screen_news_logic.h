@@ -6,10 +6,6 @@
 extern "C" {
 #endif
 
-// Запускает приём новости в ленту. Вызвать один раз при старте (app_ui_init).
-// Подписки сервиса постоянные и не относятся к жизненному циклу экрана.
-void screen_news_service_init(void);
-
 // Дескриптор для app_nav: { "news", screen_news_create, screen_news_destroy }.
 //
 // create():  строит дерево ui_ScreenNews, достраивает логику, подписывается на события.

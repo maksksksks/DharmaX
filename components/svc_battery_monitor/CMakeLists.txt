@@ -6,4 +6,5 @@ idf_component_register(
         log 
         drv_battery 
         app_core
+        svc_store
 )

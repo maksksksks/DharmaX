@@ -41,7 +41,12 @@ extern "C" {
 #endif
 
 #define STORE_STEP_BUCKETS 24            // шаги по часам текущих суток
-#define STORE_RSSI_NONE    INT8_MIN      // телефон не подключён / RSSI неизвестен
+#define STORE_RSSI_NONE    INT8_MIN
+
+// Сохранение шагов в NVS: при приросте на 100, раз в час (по часам RTC, без таймера) и в svc_store_flush()
+#define STORE_PERSIST_STEP_DELTA 100
+#define STORE_PERSIST_PERIOD_S   3600
+#define STORE_NVS_NAMESPACE      "store"      // телефон не подключён / RSSI неизвестен
 
 // Гистерезис публикации (меньше изменений - меньше событий - меньше работы UI)
 #define STORE_BATTERY_VOLT_STEP  0.05f   // В
@@ -57,8 +62,33 @@ typedef struct {
     uint32_t ts;             // Unix-время снимка, 0 = снимка нет
 } weather_snapshot_t;
 
+// Таймер обратного отсчёта. Время - монотонное esp_timer_get_time() (мкс с загрузки).
+typedef struct {
+    bool running;
+    uint32_t total_sec;      // заданная длительность
+    int64_t end_us;          // момент окончания по esp_timer_get_time()
+} timer_state_t;
+
+// Секундомер: прошедшее = accumulated_us (+ now - start_us, если RUNNING). Тиков нет.
+typedef enum { STORE_SW_IDLE = 0, STORE_SW_RUNNING, STORE_SW_PAUSED } store_sw_state_t;
+#define STORE_LAPS_MAX 20
+typedef struct {
+    uint8_t state;                       // store_sw_state_t
+    uint8_t lap_count;                   // сколько кругов хранится (<= STORE_LAPS_MAX)
+    uint16_t laps_total;                 // сколько кругов сделано всего (для нумерации)
+    int64_t start_us;                    // момент старта/возобновления
+    int64_t accumulated_us;              // накоплено до текущего старта
+    uint32_t lap_ms[STORE_LAPS_MAX];     // общее время на момент каждого круга
+} stopwatch_state_t;
+
 /** Создаёт мьютекс. Идемпотентна. Вызвать один раз в app_main ДО запуска BLE и UI. */
 bool svc_store_init(void);
+
+/** Подгружает сохранённое состояние (шаги за сутки) из NVS. После nvs_flash_init() и svc_store_init(). */
+void svc_store_load(void);
+
+/** Сохраняет несохранённое состояние немедленно: вызвать перед глубоким сном / выключением. */
+void svc_store_flush(void);
 
 // ---------------------------------------------------------------------------
 // ЗАПИСЬ (BLE-обработчики, сервисы датчиков)
@@ -74,13 +104,18 @@ void store_put_news(const notify_data *news);
  *  Событие REMOVED публикуется только если что-то действительно удалено. */
 void store_del_notification(const char *id, const char *grp);
 void store_del_event(const char *id, const char *grp);
+void store_del_news(const char *id, const char *grp);
 
-/** total - счётчик шагов от датчика. Прирост относится к корзине текущего часа;
- *  при смене суток корзины обнуляются. Падение total (сброс датчика) корзины не трогает. */
-void store_set_steps(uint32_t total, float intensity);
+/** raw - сырой счётчик шагов датчика (растёт с его старта). Хранилище само ведёт шаги
+ *  за сутки: прирост кладётся в корзину текущего часа, при смене суток всё обнуляется,
+ *  при перезапуске датчика (raw упал) счёт продолжается, после перезагрузки - с сохранённого значения. */
+void store_set_steps(uint32_t raw, float intensity);
 void store_set_battery(int percent, float voltage);
 void store_set_weather(const weather_snapshot_t *w);
+void store_set_link(bool connected);                    // BLE-связь с телефоном; при false RSSI сбрасывается
 void store_set_rssi(int8_t rssi_dbm);                   // STORE_RSSI_NONE = нет связи
+void store_set_timer(const timer_state_t *t);
+void store_set_stopwatch(const stopwatch_state_t *s);
 void store_set_media(const media_data_t *m);
 void store_set_phone_status(const phone_status_data_t *p);
 
@@ -95,6 +130,14 @@ size_t store_get_notifications(notify_data *out, size_t max_count);
 size_t store_get_events(notify_data *out, size_t max_count);
 size_t store_get_news(notify_data *out, size_t max_count);
 
+/** Порционное чтение кольца для наполнения ленты без больших буферов на стеке:
+ *  first - логический индекс от самой старой записи. Возврат - число скопированных. */
+typedef enum { STORE_RING_NOTIFY, STORE_RING_EVENT, STORE_RING_NEWS } store_ring_t;
+size_t store_ring_count(store_ring_t ring);
+size_t store_ring_read(store_ring_t ring, size_t first, notify_data *out, size_t max_count);
+/** Удаление по id из любого кольца (для смахнутой карточки). */
+void store_ring_del(store_ring_t ring, const char *id, const char *grp);
+
 size_t store_count_notifications(void);
 size_t store_count_events(void);
 size_t store_count_news(void);
@@ -105,7 +148,10 @@ void     store_get_step_buckets(uint16_t out[STORE_STEP_BUCKETS]);
 
 bool store_get_battery(battery_data_t *out);                      // false - ещё не измеряли
 bool store_get_weather(weather_snapshot_t *out);                  // false - снимка нет
+bool store_get_link(void);                                        // true - телефон подключён
 bool store_get_rssi(int8_t *out);                                 // false - нет связи
+void store_get_timer(timer_state_t *out);                         // нет данных -> нулевое состояние (IDLE)
+void store_get_stopwatch(stopwatch_state_t *out);
 bool store_get_media(media_data_t *out);
 bool store_get_phone_status(phone_status_data_t *out);
 

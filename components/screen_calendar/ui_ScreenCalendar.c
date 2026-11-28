@@ -5,10 +5,10 @@
 
 #include "ui.h"
 #include "app_nav.h"
+#include "month_grid.h"
 
 lv_obj_t * ui_ScreenCalendar = NULL;
 lv_obj_t * ui_Calendar = NULL;
-lv_obj_t * ui_Label4 = NULL;
 // event funtions
 // event funtions
 void ui_event_ScreenCalendar(lv_event_t * e)
@@ -37,26 +37,11 @@ void ui_ScreenCalendar_screen_init(void)
     lv_obj_set_style_bg_color(ui_ScreenCalendar, lv_color_hex(0x000000), LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_bg_opa(ui_ScreenCalendar, 255, LV_PART_MAIN | LV_STATE_DEFAULT);
 
-    ui_Calendar = lv_calendar_create(ui_ScreenCalendar);
-    lv_obj_t * ui_Calendar_header = lv_calendar_add_header_arrow(ui_Calendar);
-    lv_obj_set_width(ui_Calendar, 280);
-    lv_obj_set_height(ui_Calendar, 389);
-    lv_obj_set_x(ui_Calendar, 0);
-    lv_obj_set_y(ui_Calendar, 33);
-    lv_obj_set_align(ui_Calendar, LV_ALIGN_CENTER);
-    lv_obj_set_style_bg_color(ui_Calendar, lv_color_hex(0x080808), LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_bg_opa(ui_Calendar, 255, LV_PART_MAIN | LV_STATE_DEFAULT);
-
-    ui_Label4 = lv_label_create(ui_ScreenCalendar);
-    lv_obj_set_width(ui_Label4, LV_SIZE_CONTENT);   /// 1
-    lv_obj_set_height(ui_Label4, LV_SIZE_CONTENT);    /// 1
-    lv_obj_set_x(ui_Label4, 0);
-    lv_obj_set_y(ui_Label4, -200);
-    lv_obj_set_align(ui_Label4, LV_ALIGN_CENTER);
-    lv_label_set_text(ui_Label4, "Calendar");
-    lv_obj_set_style_text_color(ui_Label4, lv_color_hex(0xFFFFFF), LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_text_opa(ui_Label4, 255, LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_text_font(ui_Label4, &lv_font_montserrat_34, LV_PART_MAIN | LV_STATE_DEFAULT);
+    // Один объект на весь экран (заголовок, дни недели, сетка рисуются в draw-событии).
+    // Отступ сверху - от скруглённых углов дисплея.
+    ui_Calendar = month_grid_create(ui_ScreenCalendar);
+    lv_obj_set_size(ui_Calendar, lv_pct(100), lv_pct(100));
+    lv_obj_set_y(ui_Calendar, 10);
 
     lv_obj_add_event_cb(ui_ScreenCalendar, ui_event_ScreenCalendar, LV_EVENT_ALL, NULL);
 
@@ -69,7 +54,6 @@ void ui_ScreenCalendar_screen_destroy(void)
     // NULL screen variables
     ui_ScreenCalendar = NULL;
     ui_Calendar = NULL;
-    ui_Label4 = NULL;
 
 }
 

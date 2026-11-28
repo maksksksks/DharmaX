@@ -1,11 +1,10 @@
 #include "screen_timeutils_logic.h"
 #include "ui.h"
 #include "esp_log.h"
-#include "esp_timer.h"
 #include <stdio.h>
 #include <string.h>
 
-#include "svc_vibro.h"
+#include "svc_timeutils.h"
 
 static const char *TAG = "SCREEN_TIMEUTILS";
 
@@ -18,8 +17,7 @@ static lv_obj_t *timer_countdown_label;
 static lv_obj_t *timer_btn_row;
 static lv_obj_t *timer_start_btn, *timer_cancel_btn;
 
-static lv_timer_t *timer_tick = NULL;
-static int32_t timer_remaining_sec = 0;
+static lv_timer_t *timer_tick = NULL;   // существует только пока экран жив И таймер идёт
 
 static void build_roller_options(char *buf, size_t buf_sz, int max_exclusive)
 {
@@ -54,23 +52,10 @@ static lv_obj_t *make_roller(lv_obj_t *parent, int max_exclusive)
     return roller;
 }
 
-static void timer_tick_cb(lv_timer_t *t)
+static void timer_show_remaining(int32_t sec)
 {
-    (void)t;
-    timer_remaining_sec--;
-    if (timer_remaining_sec <= 0) {
-        lv_label_set_text(timer_countdown_label, "00:00:00");
-        lv_timer_del(timer_tick);
-        timer_tick = NULL;
-        svc_vibro_send_event(VIBRATION_EVENT_DOUBLE_LONG, LEVEL_HIGH, DURATION_LONG);
-        ESP_LOGI(TAG, "Timer finished");
-        return;
-    }
     char buf[12];
-    snprintf(buf, sizeof(buf), "%02ld:%02ld:%02ld",
-             (long)(timer_remaining_sec / 3600),
-             (long)((timer_remaining_sec / 60) % 60),
-             (long)(timer_remaining_sec % 60));
+    snprintf(buf, sizeof(buf), "%02ld:%02ld:%02ld", (long)(sec / 3600), (long)((sec / 60) % 60), (long)(sec % 60));
     lv_label_set_text(timer_countdown_label, buf);
 }
 
@@ -83,34 +68,43 @@ static void timer_show_setup(bool show)
     else lv_obj_add_flag(timer_countdown_label, LV_OBJ_FLAG_HIDDEN);
 }
 
-static void timer_start_cb(lv_event_t *e)
+// Только отображение: время берётся из сервиса, сигнал по окончании даёт сам сервис
+// (он сработает и без экрана).
+static void timer_tick_cb(lv_timer_t *t)
 {
-    (void)e;
-    int h = lv_roller_get_selected(roller_h);
-    int m = lv_roller_get_selected(roller_m);
-    int s = lv_roller_get_selected(roller_s);
-    timer_remaining_sec = h * 3600 + m * 60 + s;
-    if (timer_remaining_sec <= 0) return;
+    (void)t;
+    int32_t left = svc_timer_remaining_sec();
+    timer_show_remaining(left);
+    if (left <= 0) {
+        lv_timer_delete(timer_tick);
+        timer_tick = NULL;
+    }
+}
 
+static void timer_show_running(void)
+{
     timer_show_setup(false);
     lv_obj_add_flag(timer_start_btn, LV_OBJ_FLAG_HIDDEN);
     lv_obj_remove_flag(timer_cancel_btn, LV_OBJ_FLAG_HIDDEN);
+    timer_show_remaining(svc_timer_remaining_sec());
+    if (!timer_tick) timer_tick = lv_timer_create(timer_tick_cb, 1000, NULL);
+}
 
-    // Показываем стартовое значение сразу, без немедленного decrement
-    char buf[12];
-    snprintf(buf, sizeof(buf), "%02ld:%02ld:%02ld",
-             (long)(timer_remaining_sec / 3600),
-             (long)((timer_remaining_sec / 60) % 60),
-             (long)(timer_remaining_sec % 60));
-    lv_label_set_text(timer_countdown_label, buf);
-
-    timer_tick = lv_timer_create(timer_tick_cb, 1000, NULL);
+static void timer_start_cb(lv_event_t *e)
+{
+    (void)e;
+    uint32_t sec = (uint32_t)lv_roller_get_selected(roller_h) * 3600 +
+                   (uint32_t)lv_roller_get_selected(roller_m) * 60 +
+                   (uint32_t)lv_roller_get_selected(roller_s);
+    if (!svc_timer_start(sec)) return;
+    timer_show_running();
 }
 
 static void timer_cancel_cb(lv_event_t *e)
 {
     (void)e;
-    if (timer_tick) { lv_timer_del(timer_tick); timer_tick = NULL; }
+    svc_timer_cancel();
+    if (timer_tick) { lv_timer_delete(timer_tick); timer_tick = NULL; }
     timer_show_setup(true);
     lv_obj_remove_flag(timer_start_btn, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_flag(timer_cancel_btn, LV_OBJ_FLAG_HIDDEN);
@@ -168,25 +162,12 @@ static void build_timer_tab(void)
 // =========================================================
 // ============  TAB 2: СЕКУНДОМЕР  =========================
 // =========================================================
-typedef enum { SW_IDLE, SW_RUNNING, SW_PAUSED } stopwatch_state_t;
-
-static stopwatch_state_t sw_state = SW_IDLE;
-static int64_t sw_start_us = 0;      // esp_timer_get_time() в момент старта/резюма
-static int64_t sw_accumulated_us = 0; // накопленное время до текущего старта/паузы
+// Состояние секундомера хранится в svc_store (его меняет svc_timeutils); здесь - только виджеты.
 
 static lv_obj_t *sw_lbl_hhmm, *sw_lbl_ssms;
 static lv_obj_t *sw_btn_left, *sw_btn_right; // левая/правая кнопка, меняют роль по состоянию
 static lv_obj_t *sw_laps_list;
 static lv_timer_t *sw_tick = NULL;
-static int sw_lap_count = 0;
-
-static int64_t sw_elapsed_us(void)
-{
-    if (sw_state == SW_RUNNING) {
-        return sw_accumulated_us + (esp_timer_get_time() - sw_start_us);
-    }
-    return sw_accumulated_us;
-}
 
 static void sw_format(int64_t us, char *hhmm, size_t hhmm_sz, char *ssms, size_t ssms_sz)
 {
@@ -204,7 +185,7 @@ static void sw_format(int64_t us, char *hhmm, size_t hhmm_sz, char *ssms, size_t
 static void sw_update_labels(void)
 {
     char hhmm[8], ssms[8];
-    sw_format(sw_elapsed_us(), hhmm, sizeof(hhmm), ssms, sizeof(ssms));
+    sw_format(svc_sw_elapsed_us(), hhmm, sizeof(hhmm), ssms, sizeof(ssms));
     lv_label_set_text(sw_lbl_hhmm, hhmm);
     lv_label_set_text(sw_lbl_ssms, ssms);
 }
@@ -261,51 +242,57 @@ static void sw_add_lap_row(int index, int64_t us)
     lv_obj_set_style_text_font(lbl, &lv_font_montserrat_14, LV_PART_MAIN);
 }
 
+static void sw_apply_state(uint8_t state)
+{
+    switch (state) {
+    case STORE_SW_RUNNING:
+        if (!sw_tick) sw_tick = lv_timer_create(sw_tick_cb, 50, NULL);
+        sw_set_buttons_running();
+        break;
+    case STORE_SW_PAUSED:
+        if (sw_tick) { lv_timer_delete(sw_tick); sw_tick = NULL; }
+        sw_set_buttons_paused();
+        break;
+    default:
+        if (sw_tick) { lv_timer_delete(sw_tick); sw_tick = NULL; }
+        sw_set_buttons_idle();
+        break;
+    }
+    sw_update_labels();
+}
+
 static void sw_right_btn_cb(lv_event_t *e)
 {
     (void)e;
-    switch (sw_state) {
-    case SW_IDLE:
-        if (sw_tick) { lv_timer_del(sw_tick); sw_tick = NULL; }   // ← защита
-        sw_state = SW_RUNNING;
-        sw_start_us = esp_timer_get_time();
-        sw_accumulated_us = 0;
-        sw_lap_count = 0;
+    stopwatch_state_t st;
+    store_get_stopwatch(&st);
+    switch (st.state) {
+    case STORE_SW_IDLE:
         lv_obj_clean(sw_laps_list);
-        sw_tick = lv_timer_create(sw_tick_cb, 50, NULL);
-        sw_set_buttons_running();
+        svc_sw_start();
         break;
-    case SW_RUNNING: // Pause
-        sw_accumulated_us = sw_elapsed_us();
-        sw_state = SW_PAUSED;
-        if (sw_tick) { lv_timer_del(sw_tick); sw_tick = NULL; }
-        sw_update_labels();
-        sw_set_buttons_paused();
-        break;
-    case SW_PAUSED: // Resume
-        if (sw_tick) { lv_timer_del(sw_tick); sw_tick = NULL; }   // ← защита
-        sw_state = SW_RUNNING;
-        sw_start_us = esp_timer_get_time();
-        sw_tick = lv_timer_create(sw_tick_cb, 50, NULL);
-        sw_set_buttons_running();
-        break;
+    case STORE_SW_RUNNING: svc_sw_pause();  break;
+    default:               svc_sw_resume(); break;
     }
+    store_get_stopwatch(&st);
+    sw_apply_state(st.state);
 }
 
 static void sw_left_btn_cb(lv_event_t *e)
 {
     (void)e;
-    if (sw_state == SW_RUNNING) {
-        sw_lap_count++;
-        sw_add_lap_row(sw_lap_count, sw_elapsed_us());
-    } else if (sw_state == SW_PAUSED) {
-        // Reset
-        sw_state = SW_IDLE;
-        sw_accumulated_us = 0;
-        sw_lap_count = 0;
+    stopwatch_state_t st;
+    store_get_stopwatch(&st);
+    if (st.state == STORE_SW_RUNNING) {
+        if (svc_sw_lap()) {
+            store_get_stopwatch(&st);
+            sw_add_lap_row(st.laps_total, (int64_t)st.lap_ms[st.lap_count - 1] * 1000);
+            if (lv_obj_get_child_count(sw_laps_list) > STORE_LAPS_MAX) lv_obj_delete(lv_obj_get_child(sw_laps_list, 0));
+        }
+    } else if (st.state == STORE_SW_PAUSED) {
+        svc_sw_reset();
         lv_obj_clean(sw_laps_list);
-        sw_update_labels();
-        sw_set_buttons_idle();
+        sw_apply_state(STORE_SW_IDLE);
     }
 }
 
@@ -353,21 +340,26 @@ static void logic_init(void)
 {
     build_timer_tab();
     build_stopwatch_tab();
+
+    // Восстановление из хранилища: таймер и секундомер могли идти, пока экрана не было
+    if (svc_timer_remaining_sec() > 0) timer_show_running();
+
+    stopwatch_state_t st;
+    store_get_stopwatch(&st);
+    for (int i = 0; i < st.lap_count; i++) {
+        sw_add_lap_row(st.laps_total - st.lap_count + i + 1, (int64_t)st.lap_ms[i] * 1000);
+    }
+    sw_apply_state(st.state);
+
     ESP_LOGI(TAG, "TimeUtils screen logic initialized");
 }
 
 static void logic_deinit(void)
 {
+    // Состояние таймера/секундомера остаётся в svc_store и продолжает идти.
+    // Экран снимает только свои LVGL-таймеры и указатели на виджеты.
     if (timer_tick) { lv_timer_delete(timer_tick); timer_tick = NULL; }
     if (sw_tick)    { lv_timer_delete(sw_tick);    sw_tick = NULL; }
-
-    // Состояние живёт ровно столько же, сколько экран: уходим - таймер и
-    // секундомер сбрасываются (иначе виджеты после пересоздания не совпали бы с ним).
-    timer_remaining_sec = 0;
-    sw_state = SW_IDLE;
-    sw_start_us = 0;
-    sw_accumulated_us = 0;
-    sw_lap_count = 0;
 
     roller_h = roller_m = roller_s = NULL;
     timer_setup_row = timer_countdown_label = timer_btn_row = NULL;

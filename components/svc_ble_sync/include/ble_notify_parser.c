@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include "app_events.h"
+#include "svc_store.h"
 #include "cJSON.h"
 #include "esp_event.h"
 #include "esp_log.h"
@@ -65,7 +66,7 @@ static void handle_n_new(cJSON *data) {
     notify_data n;
     fill_notify_data(data, &n);
     ESP_LOGI(TAG, "Новое уведомление: [%s] %s - %s", n.app, n.title, n.txt);
-    esp_event_post(APP_EVENTS, EVT_BLE_NOTIFY_RX, &n, sizeof(n), POST_TIMEOUT);
+    store_put_notification(&n);   // хранилище публикует EVT_STORE_NOTIFICATION_ADDED
 }
 
 static void handle_n_del(cJSON *data) {
@@ -73,7 +74,7 @@ static void handle_n_del(cJSON *data) {
     notify_del_data d;
     if (!fill_del_data(data, &d)) return;
     ESP_LOGI(TAG, "Удаление уведомления: %s", d.id);
-    esp_event_post(APP_EVENTS, EVT_BLE_NOTIFY_DEL, &d, sizeof(d), POST_TIMEOUT);
+    store_del_notification(d.id, d.grp);
 }
 
 static void handle_e_new(cJSON *data) {
@@ -81,20 +82,20 @@ static void handle_e_new(cJSON *data) {
     notify_data e;
     fill_notify_data(data, &e);
     ESP_LOGI(TAG, "Новое событие: [%s] %s - %s", e.app, e.title, e.txt);
-    esp_event_post(APP_EVENTS, EVT_BLE_EVENT_RX, &e, sizeof(e), POST_TIMEOUT);
+    store_put_event(&e);
 }
 
 static void handle_e_del(cJSON *data) {
     notify_del_data d;
     if (!fill_del_data(data, &d)) return;
-    esp_event_post(APP_EVENTS, EVT_BLE_EVENT_DEL, &d, sizeof(d), POST_TIMEOUT);
+    store_del_event(d.id, d.grp);
 }
 
 static void handle_news_new(cJSON *data) {
     notify_data n;
     fill_notify_data(data, &n);
     ESP_LOGI(TAG, "Новость: [%s] %s", n.app, n.title);
-    esp_event_post(APP_EVENTS, EVT_BLE_NEWS_RX, &n, sizeof(n), POST_TIMEOUT);
+    store_put_news(&n);
 }
 
 static void handle_media(cJSON *data) {
@@ -110,7 +111,7 @@ static void handle_media(cJSON *data) {
     cJSON *playing = cJSON_GetObjectItemCaseSensitive(data, "playing");
     if (cJSON_IsBool(playing)) m.is_playing = cJSON_IsTrue(playing);
 
-    esp_event_post(APP_EVENTS, EVT_BLE_MEDIA_UPDATED, &m, sizeof(m), POST_TIMEOUT);
+    store_set_media(&m);
 }
 
 static void handle_phone_status(cJSON *data) {
@@ -128,7 +129,7 @@ static void handle_phone_status(cJSON *data) {
 
     COPY_STR(data, "carrier", p.carrier);
 
-    esp_event_post(APP_EVENTS, EVT_BLE_PHONE_STATUS_UPDATED, &p, sizeof(p), POST_TIMEOUT);
+    store_set_phone_status(&p);
 }
 
 // ==========================================

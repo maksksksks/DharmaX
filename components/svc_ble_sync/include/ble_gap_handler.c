@@ -1,3 +1,4 @@
+#include "svc_store.h"
 #include "ble_gap_handler.h"
 #include "ble_advertise.h"
 #include "ble_logs.h"
@@ -38,8 +39,10 @@ static void on_connect(struct ble_gap_event *event) {
     ble_state.advertising = false;
 
     int8_t rssi = 0;
+    store_set_link(true);
     if (ble_gap_conn_rssi(conn_handle, &rssi) == 0) {
         ESP_LOGI(TAG, "📶 RSSI телефона при подключении: %d dBm", rssi);
+        store_set_rssi(rssi);
     }
 
     // ★ POWER: сопряжение и первый обмен - в быстром профиле, затем автоматически IDLE (400-500 мс)
@@ -74,6 +77,7 @@ static void on_disconnect(void) {
     ESP_LOGI(TAG, "Телефон отключен.");
     ble_state.active_conn_handle = 0;
     ble_state.log_subscribed = false;
+    store_set_link(false);          // заодно сбрасывает RSSI
     ble_power_on_disconnect();
 
     esp_event_post(APP_EVENTS, EVT_BLE_CLOSE_PIN, NULL, 0, pdMS_TO_TICKS(100));

@@ -7,6 +7,7 @@
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
+#include "nvs.h"
 
 static const char *TAG = "SVC_STORE";
 
@@ -81,12 +82,17 @@ static size_t ring_copy_out(ring_t *r, notify_data *out, size_t max_count)
 // Снимки
 // ---------------------------------------------------------------------------
 static struct {
-    uint32_t total;
+    uint32_t total;                           // шаги за сегодня (то, что видит UI)
     float intensity;
     bool valid;
     int day;                                  // tm_yday, -1 = ещё не знаем
+    int64_t offset;                           // total = offset + raw (копит шаги до перезапуска датчика)
+    int64_t last_raw;                         // последнее сырое значение датчика, -1 = после загрузки неизвестно
     uint16_t buckets[STORE_STEP_BUCKETS];
-} s_steps = { .day = -1 };
+    // --- сохранение в NVS ---
+    uint32_t saved_total;
+    int64_t  saved_at;                        // секунды Unix, 0 = ещё не сохраняли с момента загрузки
+} s_steps = { .day = -1, .last_raw = -1 };
 
 static battery_data_t s_bat, s_bat_pub;       // s_bat_pub - последнее ОПУБЛИКОВАННОЕ
 static bool s_bat_valid, s_bat_pub_valid;
@@ -95,6 +101,11 @@ static weather_snapshot_t s_weather;
 static bool s_weather_valid;
 
 static int8_t s_rssi = STORE_RSSI_NONE, s_rssi_pub = STORE_RSSI_NONE;
+
+static bool s_link;
+
+static timer_state_t s_timer;
+static stopwatch_state_t s_sw;
 
 static media_data_t s_media;
 static bool s_media_valid;
@@ -136,6 +147,69 @@ static void publish(int32_t evt, const void *data, size_t size)
 static time_t now_time(void)
 {
     return s_now ? s_now() : time(NULL);
+}
+
+// ---------------------------------------------------------------------------
+// Сохранение состояния в NVS (шаги за сутки). Только по событиям, без таймеров.
+// ---------------------------------------------------------------------------
+#define STEPS_BLOB_VER 1
+typedef struct {
+    uint16_t ver;
+    int16_t  day;
+    uint32_t total;
+    uint16_t buckets[STORE_STEP_BUCKETS];
+} steps_blob_t;
+
+static void steps_snapshot(steps_blob_t *b)      // вызывать под мьютексом
+{
+    b->ver = STEPS_BLOB_VER;
+    b->day = (int16_t)s_steps.day;
+    b->total = s_steps.total;
+    memcpy(b->buckets, s_steps.buckets, sizeof(b->buckets));
+}
+
+static void steps_blob_write(const steps_blob_t *b)
+{
+    nvs_handle_t h;
+    if (nvs_open(STORE_NVS_NAMESPACE, NVS_READWRITE, &h) != ESP_OK) return;
+    if (nvs_set_blob(h, "steps", b, sizeof(*b)) == ESP_OK) nvs_commit(h);
+    nvs_close(h);
+}
+
+void svc_store_load(void)
+{
+    steps_blob_t b;
+    size_t len = sizeof(b);
+    nvs_handle_t h;
+    if (nvs_open(STORE_NVS_NAMESPACE, NVS_READONLY, &h) != ESP_OK) return;
+    esp_err_t err = nvs_get_blob(h, "steps", &b, &len);
+    nvs_close(h);
+    if (err != ESP_OK || len != sizeof(b) || b.ver != STEPS_BLOB_VER) return;
+
+    if (!lock()) return;
+    // Смену суток проверит первый store_set_steps() с синхронным временем
+    s_steps.day = b.day;
+    s_steps.total = b.total;
+    s_steps.saved_total = b.total;
+    s_steps.offset = b.total;                    // датчик после перезагрузки считает с нуля
+    s_steps.last_raw = -1;
+    memcpy(s_steps.buckets, b.buckets, sizeof(b.buckets));
+    s_steps.valid = true;
+    unlock();
+    ESP_LOGI(TAG, "restored %u steps (day %d)", (unsigned)b.total, (int)b.day);
+}
+
+void svc_store_flush(void)
+{
+    steps_blob_t b;
+    if (!lock()) return;
+    bool need = s_steps.valid && s_steps.total != s_steps.saved_total;
+    if (need) {
+        steps_snapshot(&b);
+        s_steps.saved_total = s_steps.total;
+    }
+    unlock();
+    if (need) steps_blob_write(&b);
 }
 
 bool svc_store_init(void)
@@ -197,11 +271,12 @@ void store_put_news(const notify_data *news)      { put(&s_news,  news, EVT_STOR
 
 void store_del_notification(const char *id, const char *grp) { del(&s_notif, id, grp, EVT_STORE_NOTIFICATION_REMOVED); }
 void store_del_event(const char *id, const char *grp)        { del(&s_event, id, grp, EVT_STORE_EVENT_REMOVED); }
+void store_del_news(const char *id, const char *grp)         { del(&s_news,  id, grp, EVT_STORE_NEWS_REMOVED); }
 
 // ---------------------------------------------------------------------------
 // Снимки: запись
 // ---------------------------------------------------------------------------
-void store_set_steps(uint32_t total, float intensity)
+void store_set_steps(uint32_t raw, float intensity)
 {
     struct tm tm_now;
     time_t t = now_time();
@@ -209,28 +284,53 @@ void store_set_steps(uint32_t total, float intensity)
     const bool synced = tm_now.tm_year >= TIME_VALID_YEAR;
 
     motion_step_data_t evt;
-    bool changed;
+    steps_blob_t blob;
+    bool changed, save;
 
     if (!lock()) return;
 
+    bool new_day = false;
     if (synced && tm_now.tm_yday != s_steps.day) {
-        memset(s_steps.buckets, 0, sizeof(s_steps.buckets));   // новые сутки
+        if (s_steps.day != -1) {                       // настоящая смена суток: день начинается с нуля
+            memset(s_steps.buckets, 0, sizeof(s_steps.buckets));
+            s_steps.offset = -(int64_t)raw;
+            s_steps.total = 0;
+            new_day = true;
+        }
         s_steps.day = tm_now.tm_yday;
+    } else if (s_steps.last_raw >= 0 && raw < (uint64_t)s_steps.last_raw) {
+        s_steps.offset += s_steps.last_raw;            // датчик перезапустился: продолжаем счёт
     }
-    if (s_steps.valid && total > s_steps.total) {
-        uint32_t delta = total - s_steps.total;
+
+    int64_t disp64 = s_steps.offset + (int64_t)raw;
+    uint32_t disp = disp64 < 0 ? 0 : (disp64 > UINT32_MAX ? UINT32_MAX : (uint32_t)disp64);
+
+    if (s_steps.valid && disp > s_steps.total) {
         uint32_t idx = synced ? (uint32_t)tm_now.tm_hour : 0;
-        uint32_t sum = (uint32_t)s_steps.buckets[idx] + delta;
+        uint32_t sum = (uint32_t)s_steps.buckets[idx] + (disp - s_steps.total);
         s_steps.buckets[idx] = sum > UINT16_MAX ? UINT16_MAX : (uint16_t)sum;
     }
-    changed = !s_steps.valid || total != s_steps.total;
-    s_steps.total = total;
+    changed = !s_steps.valid || disp != s_steps.total || new_day;
+    s_steps.total = disp;
+    s_steps.last_raw = raw;
     s_steps.intensity = intensity;
     s_steps.valid = true;
-    evt.steps = total;
+    evt.steps = disp;
     evt.intensity = intensity;
 
+    // Политика записи в NVS: шаги +100, час реального времени, смена суток.
+    if (s_steps.saved_at == 0 && synced) s_steps.saved_at = (int64_t)t;
+    save = new_day ||
+           (disp > s_steps.saved_total ? disp - s_steps.saved_total : s_steps.saved_total - disp) >= STORE_PERSIST_STEP_DELTA ||
+           (synced && s_steps.saved_at != 0 && (int64_t)t - s_steps.saved_at >= STORE_PERSIST_PERIOD_S);
+    if (save) {
+        steps_snapshot(&blob);
+        s_steps.saved_total = disp;
+        if (synced) s_steps.saved_at = (int64_t)t;
+    }
+
     unlock();
+    if (save) steps_blob_write(&blob);
     if (changed) publish(EVT_STORE_STEPS_UPDATED, &evt, sizeof(evt));
 }
 
@@ -272,6 +372,28 @@ void store_set_weather(const weather_snapshot_t *w)
     if (changed) publish(EVT_STORE_WEATHER_UPDATED, &evt, sizeof(evt));
 }
 
+void store_set_link(bool connected)
+{
+    bool changed;
+    bool rssi_dropped = false;
+
+    if (!lock()) return;
+    changed = (s_link != connected);
+    s_link = connected;
+    if (!connected) {                       // RSSI без связи бессмыслен
+        rssi_dropped = (s_rssi_pub != STORE_RSSI_NONE);
+        s_rssi = STORE_RSSI_NONE;
+        s_rssi_pub = STORE_RSSI_NONE;
+    }
+    unlock();
+
+    if (changed) publish(EVT_STORE_LINK_UPDATED, &connected, sizeof(connected));
+    if (rssi_dropped) {
+        int8_t none = STORE_RSSI_NONE;
+        publish(EVT_STORE_RSSI_UPDATED, &none, sizeof(none));
+    }
+}
+
 void store_set_rssi(int8_t rssi_dbm)
 {
     bool publish_it;
@@ -292,6 +414,34 @@ void store_set_rssi(int8_t rssi_dbm)
     unlock();
 
     if (publish_it) publish(EVT_STORE_RSSI_UPDATED, &rssi_dbm, sizeof(rssi_dbm));
+}
+
+void store_set_timer(const timer_state_t *t)
+{
+    if (t == NULL) return;
+    timer_state_t evt = *t;
+    bool changed;
+
+    if (!lock()) return;
+    changed = memcmp(&s_timer, &evt, sizeof(evt)) != 0;
+    s_timer = evt;
+    unlock();
+
+    if (changed) publish(EVT_STORE_TIMER_UPDATED, &evt, sizeof(evt));
+}
+
+void store_set_stopwatch(const stopwatch_state_t *s)
+{
+    if (s == NULL) return;
+    stopwatch_state_t evt = *s;
+    bool changed;
+
+    if (!lock()) return;
+    changed = memcmp(&s_sw, &evt, sizeof(evt)) != 0;
+    s_sw = evt;
+    unlock();
+
+    if (changed) publish(EVT_STORE_STOPWATCH_UPDATED, &evt, sizeof(evt));
 }
 
 void store_set_media(const media_data_t *m)
@@ -397,6 +547,14 @@ bool store_get_weather(weather_snapshot_t *out)
     return ok;
 }
 
+bool store_get_link(void)
+{
+    if (!lock()) return false;
+    bool v = s_link;
+    unlock();
+    return v;
+}
+
 bool store_get_rssi(int8_t *out)
 {
     if (out == NULL || !lock()) return false;
@@ -404,6 +562,22 @@ bool store_get_rssi(int8_t *out)
     if (ok) *out = s_rssi;
     unlock();
     return ok;
+}
+
+void store_get_timer(timer_state_t *out)
+{
+    if (out == NULL) return;
+    if (!lock()) { memset(out, 0, sizeof(*out)); return; }
+    *out = s_timer;
+    unlock();
+}
+
+void store_get_stopwatch(stopwatch_state_t *out)
+{
+    if (out == NULL) return;
+    if (!lock()) { memset(out, 0, sizeof(*out)); return; }
+    *out = s_sw;
+    unlock();
 }
 
 bool store_get_media(media_data_t *out)
@@ -422,4 +596,45 @@ bool store_get_phone_status(phone_status_data_t *out)
     if (ok) *out = s_phone;
     unlock();
     return ok;
+}
+
+// ---------------------------------------------------------------------------
+// Порционный доступ по виду кольца
+// ---------------------------------------------------------------------------
+static ring_t *ring_by_kind(store_ring_t k)
+{
+    switch (k) {
+    case STORE_RING_NOTIFY: return &s_notif;
+    case STORE_RING_EVENT:  return &s_event;
+    case STORE_RING_NEWS:   return &s_news;
+    }
+    return NULL;
+}
+
+size_t store_ring_count(store_ring_t k)
+{
+    ring_t *r = ring_by_kind(k);
+    return r ? count_ring(r) : 0;
+}
+
+size_t store_ring_read(store_ring_t k, size_t first, notify_data *out, size_t max_count)
+{
+    ring_t *r = ring_by_kind(k);
+    if (!r || !out || max_count == 0 || !lock()) return 0;
+    size_t n = 0;
+    while (n < max_count && first + n < r->count) {
+        out[n] = *ring_at(r, first + n);
+        n++;
+    }
+    unlock();
+    return n;
+}
+
+void store_ring_del(store_ring_t k, const char *id, const char *grp)
+{
+    switch (k) {
+    case STORE_RING_NOTIFY: store_del_notification(id, grp); break;
+    case STORE_RING_EVENT:  store_del_event(id, grp);        break;
+    case STORE_RING_NEWS:   store_del_news(id, grp);         break;
+    }
 }

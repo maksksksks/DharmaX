@@ -6,10 +6,6 @@
 extern "C" {
 #endif
 
-// Запускает приём события календаря в ленту. Вызвать один раз при старте (app_ui_init).
-// Подписки сервиса постоянные и не относятся к жизненному циклу экрана.
-void screen_events_service_init(void);
-
 // Дескриптор для app_nav: { "events", screen_events_create, screen_events_destroy }.
 //
 // create():  строит дерево ui_ScreenEvents, достраивает логику, подписывается на события.

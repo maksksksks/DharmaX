@@ -7,7 +7,6 @@
 #include "app_nav.h"
 
 lv_obj_t * ui_ScreenPhone = NULL;
-lv_obj_t * ui_Label9 = NULL;
 // event funtions
 // event funtions
 void ui_event_ScreenPhone(lv_event_t * e)
@@ -36,17 +35,6 @@ void ui_ScreenPhone_screen_init(void)
     lv_obj_set_style_bg_color(ui_ScreenPhone, lv_color_hex(0x000000), LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_bg_opa(ui_ScreenPhone, 255, LV_PART_MAIN | LV_STATE_DEFAULT);
 
-    ui_Label9 = lv_label_create(ui_ScreenPhone);
-    lv_obj_set_width(ui_Label9, LV_SIZE_CONTENT);   /// 1
-    lv_obj_set_height(ui_Label9, LV_SIZE_CONTENT);    /// 1
-    lv_obj_set_x(ui_Label9, 0);
-    lv_obj_set_y(ui_Label9, -200);
-    lv_obj_set_align(ui_Label9, LV_ALIGN_CENTER);
-    lv_label_set_text(ui_Label9, "Player");
-    lv_obj_set_style_text_color(ui_Label9, lv_color_hex(0xFFFFFF), LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_text_opa(ui_Label9, 255, LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_text_font(ui_Label9, &lv_font_montserrat_34, LV_PART_MAIN | LV_STATE_DEFAULT);
-
     lv_obj_add_event_cb(ui_ScreenPhone, ui_event_ScreenPhone, LV_EVENT_ALL, NULL);
 
 }
@@ -57,7 +45,6 @@ void ui_ScreenPhone_screen_destroy(void)
 
     // NULL screen variables
     ui_ScreenPhone = NULL;
-    ui_Label9 = NULL;
 
 }
 

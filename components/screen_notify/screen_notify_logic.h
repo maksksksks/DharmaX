@@ -6,10 +6,6 @@
 extern "C" {
 #endif
 
-// Запускает приём уведомления в ленту. Вызвать один раз при старте (app_ui_init).
-// Подписки сервиса постоянные и не относятся к жизненному циклу экрана.
-void screen_notify_service_init(void);
-
 // Дескриптор для app_nav: { "notify", screen_notify_create, screen_notify_destroy }.
 //
 // create():  строит дерево ui_ScreenNotify, достраивает логику, подписывается на события.
