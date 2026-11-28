@@ -12,40 +12,53 @@
 #define PIN_NUM_CLK   41
 #define PIN_NUM_CS    38
 #define EXAMPLE_MAX_CHAR_SIZE    64  //读取数据的最大值
-#define SDlist "/sd_card" //目录,类似于一个标准
-
-
 
 sdmmc_card_t *card = NULL;
 
-void SD_card_Init(void)
+esp_err_t sd_card_mount(void)
 {
-  esp_vfs_fat_sdmmc_mount_config_t mount_config = 
+  if (card != NULL) return ESP_OK;
+
+  esp_vfs_fat_sdmmc_mount_config_t mount_config =
   {
-    .format_if_mount_failed = true,    //如果挂靠失败，创建分区表并格式化SD卡
-    .max_files = 5,                   //打开文件最大数
-    .allocation_unit_size = 1024 * 1024 //类似扇区大小
+    // ВАЖНО: раньше было true - при любой ошибке монтирования карта форматировалась!
+    .format_if_mount_failed = false,
+    .max_files = 5,
+    .allocation_unit_size = 16 * 1024
   };
 
   sdmmc_host_t host = SDMMC_HOST_DEFAULT();
-  host.max_freq_khz = SDMMC_FREQ_HIGHSPEED; //高速
+  // 20 МГц: по 1-bit через GPIO-матрицу надёжнее, чем 40, и тока меньше. Для аудио/списков хватает.
+  host.max_freq_khz = SDMMC_FREQ_DEFAULT;
 
   sdmmc_slot_config_t slot_config = SDMMC_SLOT_CONFIG_DEFAULT();
-  slot_config.width = 1;                    //1线
+  slot_config.width = 1;                    // на плате заведены CLK, CMD, D0 (D1/D2 подтянуты)
   slot_config.clk = PIN_NUM_CLK;
   slot_config.cmd = PIN_NUM_MOSI;
   slot_config.d0 = PIN_NUM_MISO;
-  ESP_ERROR_CHECK_WITHOUT_ABORT(esp_vfs_fat_sdmmc_mount(SDlist, &host, &slot_config, &mount_config, &card));
+  slot_config.flags |= SDMMC_SLOT_FLAG_INTERNAL_PULLUP;
 
-  if(card != NULL)
+  esp_err_t err = esp_vfs_fat_sdmmc_mount(SD_MOUNT_POINT, &host, &slot_config, &mount_config, &card);
+  if (err != ESP_OK)
   {
-    sdmmc_card_print_info(stdout, card); //把卡的信息打印出来
-    //printf("sios:%.2f\n",(float)(card->csd.capacity)/2048/1024);//g
+    card = NULL;
+    printf("sd_card_mount: %s\n", esp_err_to_name(err));
+    return err;
   }
-  //char list[30];
-  //sprintf(list,"%s%s",SDlist,"Waveshare Image1.png");
-  //s_example_read_file(list);
+  sdmmc_card_print_info(stdout, card);
+  return ESP_OK;
 }
+
+void sd_card_unmount(void)
+{
+  if (card == NULL) return;
+  esp_vfs_fat_sdcard_unmount(SD_MOUNT_POINT, card);
+  card = NULL;
+}
+
+bool sd_card_is_mounted(void) { return card != NULL; }
+
+void SD_card_Init(void) { (void)sd_card_mount(); }
 float sd_cadr_get_value(void)
 {
   if(card != NULL)

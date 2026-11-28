@@ -7,7 +7,8 @@ static const char *TAG = "SCREEN_IR";
 
 // ИК-светодиод висит на этом GPIO (через транзисторный ключ). Поменяйте под свою плату.
 // ВАЖНО: GPIO4 занят под ADC1_CHANNEL_3 (батарея, см. drv_battery.c) - не используйте его тут.
-#define IR_TX_GPIO GPIO_NUM_17
+// ИК-светодиод на IO7 (IO15/IO16 оставлены под кварц 32.768 кГц).
+#define IR_TX_GPIO GPIO_NUM_7
 
 typedef struct {
     uint8_t address;

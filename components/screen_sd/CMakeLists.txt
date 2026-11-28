@@ -10,4 +10,6 @@ idf_component_register(
         ui_resources
         ui
         app_nav
+        sd_card_bsp
+        svc_audio
 )

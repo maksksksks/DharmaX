@@ -1,6 +1,9 @@
 #include "screen_sd_logic.h"
 #include "ui.h"
 #include "esp_log.h"
+#include "sd_card_bsp.h"
+#include "svc_audio.h"
+#include <ctype.h>
 #include <dirent.h>
 #include <sys/stat.h>
 #include <string.h>
@@ -8,17 +11,69 @@
 
 static const char *TAG = "SCREEN_SD";
 
-// Точка монтирования карты. Замените под свой драйвер SD (SPI или SDMMC 1-bit -
-// см. components/docs/sd_card_and_usb.md), если он монтирует карту в другое место.
-#define SD_MOUNT_POINT "/sdcard"
-
+// Точка монтирования (SD_MOUNT_POINT) задаётся в sd_card_bsp.h - единый источник правды.
 static char s_current_path[256] = SD_MOUNT_POINT;
+static char s_playing_path[300];
+static lv_timer_t *s_audio_poll = NULL;
 
 static lv_obj_t *lbl_path;
 static lv_obj_t *list_container;
 static lv_obj_t *lbl_empty_hint;
 
 static void refresh_listing(void);
+
+static bool is_wav(const char *name)
+{
+    size_t n = strlen(name);
+    return n > 4 && tolower((unsigned char)name[n - 4]) == '.' && tolower((unsigned char)name[n - 3]) == 'w' &&
+           tolower((unsigned char)name[n - 2]) == 'a' && tolower((unsigned char)name[n - 1]) == 'v';
+}
+
+// Показывает причину, если воспроизведение завершилось ошибкой (консоль в сне недоступна).
+static void audio_poll_cb(lv_timer_t *t)
+{
+    if (svc_audio_is_playing()) return;
+    esp_err_t e = svc_audio_last_error();
+    if (lbl_path) {
+        if (e != ESP_OK) lv_label_set_text_fmt(lbl_path, "Audio: %s\n%s", esp_err_to_name(e), svc_audio_last_info());
+        else lv_label_set_text(lbl_path, s_current_path);
+    }
+    lv_timer_delete(t);
+    s_audio_poll = NULL;
+}
+
+static void audio_poll_start(void)
+{
+    if (!s_audio_poll) s_audio_poll = lv_timer_create(audio_poll_cb, 300, NULL);
+}
+
+// Тест звука: клик по .wav запускает воспроизведение, повторный клик по нему - стоп.
+static void play_clicked(const char *name)
+{
+    if (!is_wav(name)) {
+        // Любой не-WAV файл = тест железа: тон 1 кГц, 1 с, без чтения файла
+        esp_err_t te = svc_audio_play_tone(1000, 1000);
+        if (te == ESP_OK) { lv_label_set_text(lbl_path, LV_SYMBOL_PLAY " tone 1 kHz"); audio_poll_start(); }
+        else lv_label_set_text_fmt(lbl_path, "Tone: %s", esp_err_to_name(te));
+        return;
+    }
+    char full[300];
+    snprintf(full, sizeof(full), "%s/%s", s_current_path, name);
+
+    if (svc_audio_is_playing() && strcmp(full, s_playing_path) == 0) {
+        svc_audio_stop();
+        lv_label_set_text(lbl_path, s_current_path);
+        return;
+    }
+    esp_err_t err = svc_audio_play_file(full);
+    if (err == ESP_OK) {
+        snprintf(s_playing_path, sizeof(s_playing_path), "%s", full);
+        lv_label_set_text_fmt(lbl_path, LV_SYMBOL_PLAY " %s", name);
+        audio_poll_start();
+    } else {
+        lv_label_set_text_fmt(lbl_path, "Audio: %s", esp_err_to_name(err));
+    }
+}
 
 // =========================================================
 // ВСПОМОГАТЕЛЬНОЕ: человекочитаемый размер файла
@@ -76,7 +131,9 @@ static void row_click_cb(lv_event_t *e)
     } else if (ud->is_dir) {
         go_into(ud->name);
     }
-    // клик по файлу пока просто ничего не делает - место для предпросмотра/действий
+    else {
+        play_clicked(ud->name);
+    }
 }
 
 static void add_row(const char *name, bool is_dir, long size)
@@ -128,7 +185,7 @@ static void refresh_listing(void)
     DIR *dir = opendir(s_current_path);
     if (!dir) {
         lv_obj_remove_flag(lbl_empty_hint, LV_OBJ_FLAG_HIDDEN);
-        lv_label_set_text(lbl_empty_hint, "not mounted or not founded");
+        lv_label_set_text_fmt(lbl_empty_hint, "Folder not found:\n%s", s_current_path);
         ESP_LOGW(TAG, "opendir(%s) failed", s_current_path);
         return;
     }
@@ -202,12 +259,25 @@ static void build_ui(void)
 static void logic_init(void)
 {
     build_ui();
+
+    // Карта монтируется при входе на экран (раньше SD_card_Init() нигде не вызывался,
+    // а драйвер монтировал в "/sd_card", тогда как экран читал "/sdcard").
+    esp_err_t err = sd_card_mount();
+    if (err != ESP_OK) {
+        lv_obj_remove_flag(lbl_empty_hint, LV_OBJ_FLAG_HIDDEN);
+        lv_label_set_text_fmt(lbl_empty_hint, "SD error:\n%s", esp_err_to_name(err));
+        ESP_LOGW(TAG, "sd_card_mount failed: %s", esp_err_to_name(err));
+        return;
+    }
     refresh_listing();
     ESP_LOGI(TAG, "SD explorer screen logic initialized");
 }
 
 static void logic_deinit(void)
 {
+    if (s_audio_poll) { lv_timer_delete(s_audio_poll); s_audio_poll = NULL; }
+    svc_audio_stop();            // звук привязан к файлам карты
+    sd_card_unmount();           // карта не нужна, пока экран закрыт
     lbl_path = NULL;
     list_container = NULL;
     lbl_empty_hint = NULL;
