@@ -14,6 +14,7 @@ extern lv_obj_t * ui_AodHourHand;
 extern lv_obj_t * ui_AodMinuteHand;
 extern lv_obj_t * ui_AodSecondDot;
 extern lv_obj_t * ui_AodRing;
+extern lv_obj_t * ui_AodDate;     // "Пт, 28 ноября" под циферблатом (текст ставит логика)
 
 #define AOD_HAND_WIDTH        20
 #define AOD_HOUR_HAND_LEN     58

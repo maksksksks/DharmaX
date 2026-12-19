@@ -9,6 +9,9 @@ lv_obj_t * ui_AodRing = NULL;
 lv_obj_t * ui_AodHourHand = NULL;
 lv_obj_t * ui_AodMinuteHand = NULL;
 lv_obj_t * ui_AodSecondDot = NULL;
+lv_obj_t * ui_AodDate = NULL;
+
+LV_FONT_DECLARE(lv_font_montserrat_26_cyrillic);
 
 // =========================================================
 // ГЕОМЕТРИЯ КОЛЬЦА
@@ -137,6 +140,20 @@ void ui_ScreenAOD_screen_init(void)
                    CX - AOD_SECOND_DOT_SIZE / 2,
                    CY - AOD_SECOND_TRACK_R - AOD_SECOND_DOT_SIZE / 2);
 
+    // ─── Дата под циферблатом (ТЗ п. 3.2) ───
+    // Верх метки: нижний край кольца (CY + AOD_RING_OFFSET = 358) + 14 = 372; высота шрифта ~30 px,
+    // ниже остаётся > 40 px до края экрана. Цвет не светлее AOD_COLOR_MINUTE (низкая яркость AOD).
+    ui_AodDate = lv_label_create(ui_ScreenAOD);
+    lv_obj_remove_style_all(ui_AodDate);
+    lv_obj_set_width(ui_AodDate, EXAMPLE_LCD_H_RES);
+    lv_obj_set_pos(ui_AodDate, 0, CY + AOD_RING_OFFSET + 14);
+    lv_obj_set_style_text_font(ui_AodDate, &lv_font_montserrat_26_cyrillic, LV_PART_MAIN);
+    lv_obj_set_style_text_color(ui_AodDate, lv_color_hex(AOD_COLOR_MINUTE), LV_PART_MAIN);
+    lv_obj_set_style_text_align(ui_AodDate, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
+    lv_label_set_long_mode(ui_AodDate, LV_LABEL_LONG_CLIP);
+    lv_label_set_text_static(ui_AodDate, "");
+    lv_obj_remove_flag(ui_AodDate, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+
     lv_obj_add_event_cb(ui_ScreenAOD, ui_event_ScreenAOD, LV_EVENT_ALL, NULL);
 }
 
@@ -148,4 +165,5 @@ void ui_ScreenAOD_screen_destroy(void)
     ui_AodHourHand = NULL;
     ui_AodMinuteHand = NULL;
     ui_AodSecondDot = NULL;
+    ui_AodDate = NULL;
 }

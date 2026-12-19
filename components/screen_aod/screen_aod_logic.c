@@ -2,6 +2,7 @@
 #include "ui.h"
 #include "app_nav.h"
 #include "app_events.h"
+#include "aod_date.h"
 #include "esp_event.h"
 #include "esp_log.h"
 #include <time.h>
@@ -14,6 +15,8 @@ static const char *TAG = "SCREEN_AOD";
 #define CY  (EXAMPLE_LCD_V_RES / 2)
 
 static lv_timer_t *s_tick_timer = NULL;
+static char s_date_text[32];                        // lv_label_set_text копирует, но кеш нужен для сравнения
+static int  s_date_key = -1;                        // mon*32 + mday последней показанной даты; -1 = ещё не показывали
 static bool s_in_aod = false;                       // "хотим быть в AOD" (учитывает отложенные переходы nav)
 static app_evt_sub_t s_sub_sleep, s_sub_raise;      // триггеры входа/выхода, живут весь uptime
 
@@ -43,6 +46,15 @@ static void aod_update_hands(void)
     int32_t dot_x = CX + (int32_t)(AOD_SECOND_TRACK_R * sinf(rad)) - AOD_SECOND_DOT_SIZE / 2;
     int32_t dot_y = CY - (int32_t)(AOD_SECOND_TRACK_R * cosf(rad)) - AOD_SECOND_DOT_SIZE / 2;
     lv_obj_set_pos(ui_AodSecondDot, dot_x, dot_y);
+
+    // Дата: текст меняем ТОЛЬКО при смене дня (и при создании экрана: ключ сброшен в create).
+    // Ключ включает месяц, чтобы ручная перестановка часов на то же число другого месяца тоже обновила текст.
+    const int date_key = tm_now.tm_mon * 32 + tm_now.tm_mday;
+    if (ui_AodDate != NULL && date_key != s_date_key) {
+        s_date_key = date_key;
+        aod_format_date(s_date_text, sizeof(s_date_text), &tm_now);
+        lv_label_set_text(ui_AodDate, s_date_text);
+    }
 }
 
 static void aod_tick_timer_cb(lv_timer_t *timer)
@@ -57,6 +69,7 @@ static void aod_tick_timer_cb(lv_timer_t *timer)
 lv_obj_t *screen_aod_create(void)
 {
     ui_ScreenAOD_screen_init();
+    s_date_key = -1;                                // новый экран - дату показать обязательно
     aod_update_hands();
     // Таймер существует только пока существует экран: в остальное время AOD не тратит CPU.
     s_tick_timer = lv_timer_create(aod_tick_timer_cb, 1000, NULL);
