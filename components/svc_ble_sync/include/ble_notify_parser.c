@@ -47,6 +47,14 @@ static void fill_notify_data(cJSON *data, notify_data *out) {
     if (get_int(data, "ts", &ts)) out->ts = ts;
 }
 
+// "sil":1 (или true) - пакет без вибрации
+static bool is_silent(cJSON *data) {
+    cJSON *it = cJSON_GetObjectItemCaseSensitive(data, "sil");
+    if (cJSON_IsNumber(it)) return it->valueint != 0;
+    if (cJSON_IsBool(it)) return cJSON_IsTrue(it);
+    return false;
+}
+
 // Возвращает true, если id присутствует (без него удалять нечего)
 static bool fill_del_data(cJSON *data, notify_del_data *out) {
     memset(out, 0, sizeof(*out));
@@ -78,7 +86,9 @@ static void handle_n_del(cJSON *data) {
 }
 
 static void handle_e_new(cJSON *data) {
-    svc_vibro_send_event(VIBRATION_EVENT_SINGLE_SHORT, LEVEL_MEDIUM, DURATION_DEFAULT);
+    if (!is_silent(data)) {
+        svc_vibro_send_event(VIBRATION_EVENT_SINGLE_SHORT, LEVEL_MEDIUM, DURATION_DEFAULT);
+    }
     notify_data e;
     fill_notify_data(data, &e);
     ESP_LOGI(TAG, "Новое событие: [%s] %s - %s", e.app, e.title, e.txt);
@@ -92,6 +102,7 @@ static void handle_e_del(cJSON *data) {
 }
 
 static void handle_news_new(cJSON *data) {
+    // Новости НЕ вибрируют никогда (ТЗ п. 1.2): не добавлять сюда svc_vibro_send_event.
     notify_data n;
     fill_notify_data(data, &n);
     ESP_LOGI(TAG, "Новость: [%s] %s", n.app, n.title);

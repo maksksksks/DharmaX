@@ -14,6 +14,11 @@ ESP_EVENT_DECLARE_BASE(APP_EVENTS);
 #define ACTION_MEDIA_VOL_UP     0x15   // громкость +
 #define ACTION_MEDIA_VOL_DOWN   0x16   // громкость -
 
+// Служебные коды (часы -> приложение), см. BleProtocol.kt
+#define ACTION_SCREEN_PLAYER_OPENED 0x20   // экран плеера открыт: приложение начинает слать позицию трека
+#define ACTION_SCREEN_PLAYER_CLOSED 0x21   // экран плеера закрыт: приложение перестаёт слать позицию
+#define ACTION_WATCH_STORE_EMPTY    0x22   // в хранилище нет ни новостей, ни событий (после перезагрузки): прислать заново
+
 typedef enum {
     EVT_NEW_NOTIFY,
     EVT_BATTERY_UPDATED,

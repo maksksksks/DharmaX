@@ -146,8 +146,9 @@ int ble_gatt_init(void) {
 // ==========================================
 
 void send_action_to_phone(uint8_t action_code) {
+    // Нет связи - молча ничего не делаем и ничего не копим в очередь (ТЗ п. 1.1)
     if (ble_state.active_conn_handle == 0 || ble_state.action_chr_val_handle == 0) {
-        ESP_LOGW(TAG, "Нет подключения или хэндла");
+        ESP_LOGD(TAG, "Действие 0x%02X пропущено: нет связи", action_code);
         return;
     }
 

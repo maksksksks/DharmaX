@@ -215,12 +215,14 @@ lv_obj_t *screen_phone_create(void)
 {
     ui_ScreenPhone_screen_init();
     logic_init();
+    if (store_get_link()) send_action_to_phone(ACTION_SCREEN_PLAYER_OPENED);   // приложение начнёт слать позицию
     return ui_ScreenPhone;
 }
 
 void screen_phone_destroy(lv_obj_t *scr)
 {
     (void)scr;                        // экран - синглтон, его указатель лежит в ui_ScreenPhone
+    if (store_get_link()) send_action_to_phone(ACTION_SCREEN_PLAYER_CLOSED);   // в начале destroy (ТЗ п. 1.1)
     logic_deinit();                   // 1) подписки  2) таймеры  3) указатели на виджеты
     ui_ScreenPhone_screen_destroy();     // lv_obj_del + обнуление глобальных ui_*
 }

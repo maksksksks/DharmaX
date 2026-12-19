@@ -16,9 +16,48 @@
 #include "freertos/task.h"
 #include "host/ble_hs.h"
 #include "host/util/util.h"
+#include "esp_timer.h"
+#include "svc_ble_sync.h"
 #include "svc_vibro.h"
 
 static const char *TAG = "BLE_GAP";
+
+// ==========================================
+// ACTION_WATCH_STORE_EMPTY (0x22)
+// ==========================================
+// Один раз за соединение, через ~1 с после подписки телефона на notify характеристики
+// действий: если новостей и событий нет (часы после перезагрузки) - просим приложение
+// прислать их заново. Одноразовый esp_timer живёт только между подпиской и срабатыванием
+// (или отключением); периодических таймеров нет.
+#define STORE_EMPTY_DELAY_MS 1000
+
+static esp_timer_handle_t s_store_empty_timer = NULL;
+static bool s_store_empty_sent = false;     // сброс при каждом новом соединении
+
+static void store_empty_cb(void *arg) {
+    (void)arg;
+    if (ble_state.active_conn_handle == 0 || s_store_empty_sent) return;
+    s_store_empty_sent = true;
+    if (store_count_news() == 0 && store_count_events() == 0) {
+        ESP_LOGI(TAG, "Хранилище пусто - запрос данных у приложения (0x22)");
+        send_action_to_phone(ACTION_WATCH_STORE_EMPTY);
+    }
+}
+
+static void store_empty_arm(void) {
+    if (s_store_empty_sent) return;
+    if (s_store_empty_timer == NULL) {
+        const esp_timer_create_args_t a = { .callback = store_empty_cb, .name = "ble_store_empty" };
+        if (esp_timer_create(&a, &s_store_empty_timer) != ESP_OK) return;
+    }
+    esp_timer_stop(s_store_empty_timer);    // повторная подписка перезапускает ожидание
+    esp_timer_start_once(s_store_empty_timer, STORE_EMPTY_DELAY_MS * 1000ULL);
+}
+
+static void store_empty_reset(void) {
+    if (s_store_empty_timer) esp_timer_stop(s_store_empty_timer);
+    s_store_empty_sent = false;
+}
 
 // ==========================================
 // CONNECT
@@ -37,6 +76,7 @@ static void on_connect(struct ble_gap_event *event) {
 
     ble_state.active_conn_handle = conn_handle;
     ble_state.advertising = false;
+    store_empty_reset();
 
     int8_t rssi = 0;
     store_set_link(true);
@@ -77,6 +117,7 @@ static void on_disconnect(void) {
     ESP_LOGI(TAG, "Телефон отключен.");
     ble_state.active_conn_handle = 0;
     ble_state.log_subscribed = false;
+    store_empty_reset();
     store_set_link(false);          // заодно сбрасывает RSSI
     ble_power_on_disconnect();
 
@@ -113,6 +154,10 @@ static void on_subscribe(struct ble_gap_event *event) {
              event->subscribe.cur_indicate);
 
     // attr_handle в событии — это handle значения характеристики
+    if (event->subscribe.attr_handle == ble_state.action_chr_val_handle) {
+        if (event->subscribe.cur_notify != 0) store_empty_arm();
+        return;
+    }
     if (event->subscribe.attr_handle != ble_state.log_chr_val_handle) return;
 
     ble_state.log_subscribed = (event->subscribe.cur_notify != 0);
