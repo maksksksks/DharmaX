@@ -22,6 +22,7 @@ extern lv_obj_t * ui_Label6;
 extern lv_obj_t * ui_Label7;
 extern lv_obj_t * ui_Label3;
 extern lv_obj_t * ui_Panel1;
+extern lv_obj_t * ui_SignalBars;   // уровень сигнала телефона над временем (ТЗ п. 3.1)
 // CUSTOM VARIABLES
 
 #ifdef __cplusplus

@@ -9,6 +9,7 @@ idf_component_register(
         app_core
         svc_store
         ui_resources
+        ui_widgets
         ui
         app_nav
         esp_event

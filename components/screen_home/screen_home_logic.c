@@ -4,6 +4,7 @@
 #include "app_events.h"
 #include "app_ui_lock.h"
 #include "svc_store.h"
+#include "signal_bars.h"
 #include "esp_event.h"
 #include "esp_log.h"
 #include "svc_screen_sleep.h"
@@ -23,6 +24,7 @@ static lv_obj_t *ui_HomeLabelSteps = NULL;
 // destroy() симметричен create() (нужен тестам и возможному shutdown).
 static lv_timer_t *s_clock_timer;
 static app_evt_sub_t s_sub_battery, s_sub_steps, s_sub_raise, s_sub_sleep;
+static app_evt_sub_t s_sub_phone, s_sub_link;   // сигнал телефона (ТЗ п. 3.1)
 
 // =========================================================
 // ДАТА / ВРЕМЯ (перенесено из старого home_tile.c)
@@ -200,6 +202,23 @@ static void step_event_handler(void *arg, esp_event_base_t base, int32_t id, voi
     app_ui_unlock();
 }
 
+// Сигнал телефона: источник - store (связь + статус), обновление только по событиям, без опроса.
+static void refresh_signal(void)
+{
+    phone_status_data_t ps;
+    const bool link = store_get_link();
+    const int sig = store_get_phone_status(&ps) ? ps.signal_percent : -1;
+    signal_bars_set(ui_SignalBars, link, sig);
+}
+
+static void signal_event_handler(void *arg, esp_event_base_t base, int32_t id, void *event_data)
+{
+    (void)arg; (void)base; (void)id; (void)event_data;
+    if (!app_ui_lock(100)) return;
+    if (ui_SignalBars != NULL) refresh_signal();
+    app_ui_unlock();
+}
+
 static void wrist_raise_handler(void *arg, esp_event_base_t base, int32_t id, void *event_data)
 {
     (void)arg; (void)base; (void)id; (void)event_data;
@@ -245,6 +264,9 @@ static void logic_init(void)
     motion_step_data_t st;
     if (store_get_battery(&bat)) show_battery(&bat);
     if (store_get_steps(&st)) show_steps(st.steps);
+    app_evt_subscribe(&s_sub_phone, EVT_STORE_PHONE_STATUS_UPDATED, signal_event_handler, NULL);
+    app_evt_subscribe(&s_sub_link, EVT_STORE_LINK_UPDATED, signal_event_handler, NULL);
+    refresh_signal();
     app_evt_subscribe(&s_sub_raise, EVT_MOTION_WRIST_RAISE, wrist_raise_handler, NULL);
     app_evt_subscribe(&s_sub_sleep, EVT_MOTION_WRIST_SLEEP, wrist_sleep_handler, NULL);
 
@@ -258,6 +280,8 @@ static void logic_deinit(void)
     app_evt_unsubscribe(&s_sub_steps);
     app_evt_unsubscribe(&s_sub_raise);
     app_evt_unsubscribe(&s_sub_sleep);
+    app_evt_unsubscribe(&s_sub_phone);
+    app_evt_unsubscribe(&s_sub_link);
     // 2) таймеры
     if (s_clock_timer) { lv_timer_delete(s_clock_timer); s_clock_timer = NULL; }
     // 3) указатели на виджеты, которые мы достраивали (остальные обнулит ui_*_screen_destroy)

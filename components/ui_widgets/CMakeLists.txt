@@ -1,5 +1,5 @@
 idf_component_register(
-    SRCS "card_feed.c" "store_feed.c" "month_grid.c"
+    SRCS "card_feed.c" "store_feed.c" "month_grid.c" "signal_bars.c"
     INCLUDE_DIRS "."
     REQUIRES
         lvgl

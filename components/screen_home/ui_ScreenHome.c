@@ -5,6 +5,7 @@
 
 #include "ui.h"
 #include "app_nav.h"
+#include "signal_bars.h"
 
 LV_FONT_DECLARE(lv_font_montserrat_26_cyrillic) 
 
@@ -16,6 +17,7 @@ lv_obj_t * ui_Label6 = NULL;
 lv_obj_t * ui_Label7 = NULL;
 lv_obj_t * ui_Label3 = NULL;
 lv_obj_t * ui_Panel1 = NULL;
+lv_obj_t * ui_SignalBars = NULL;
 // event funtions
 // event funtions
 void ui_event_ScreenHome(lv_event_t * e)
@@ -127,6 +129,14 @@ void ui_ScreenHome_screen_init(void)
     lv_obj_set_style_outline_width(ui_Panel1, 3, LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_outline_pad(ui_Panel1, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
 
+    // Сигнал телефона: по центру, над самой верхней меткой времени (ui_Label5) с отступом 10 px.
+    // Не заходит в зону скруглённых углов (y >= 12). Один объект, рисуется в DRAW_MAIN.
+    ui_SignalBars = signal_bars_create(ui_ScreenHome);
+    lv_obj_update_layout(ui_Label5);
+    int32_t sig_y = lv_obj_get_y(ui_Label5) - 10 - SIGNAL_BARS_H;
+    if (sig_y < 12) sig_y = 12;
+    lv_obj_align(ui_SignalBars, LV_ALIGN_TOP_MID, 0, sig_y);
+
     lv_obj_add_event_cb(ui_ScreenHome, ui_event_ScreenHome, LV_EVENT_ALL, NULL);
 
 }
@@ -144,6 +154,7 @@ void ui_ScreenHome_screen_destroy(void)
     ui_Label7 = NULL;
     ui_Label3 = NULL;
     ui_Panel1 = NULL;
+    ui_SignalBars = NULL;
 
 }
 
