@@ -15,19 +15,11 @@ void ui_event_ScreenSettings(lv_event_t * e)
 lv_event_code_t event_code = lv_event_get_code(e);
 if(event_code == LV_EVENT_GESTURE &&  lv_indev_get_gesture_dir(lv_indev_active()) == LV_DIR_LEFT) {
 lv_indev_wait_release(lv_indev_active());
-nav_replace_ex("system", LV_SCR_LOAD_ANIM_MOVE_LEFT, 500);
+nav_replace_ex("sd", LV_SCR_LOAD_ANIM_MOVE_LEFT, 500);
 }
 if(event_code == LV_EVENT_GESTURE &&  lv_indev_get_gesture_dir(lv_indev_active()) == LV_DIR_RIGHT) {
 lv_indev_wait_release(lv_indev_active());
-nav_replace_ex("sd", LV_SCR_LOAD_ANIM_MOVE_RIGHT, 500);
-}
-if(event_code == LV_EVENT_GESTURE &&  lv_indev_get_gesture_dir(lv_indev_active()) == LV_DIR_TOP) {
-lv_indev_wait_release(lv_indev_active());
-nav_replace_ex("notify", LV_SCR_LOAD_ANIM_MOVE_TOP, 500);
-}
-if(event_code == LV_EVENT_GESTURE &&  lv_indev_get_gesture_dir(lv_indev_active()) == LV_DIR_BOTTOM) {
-lv_indev_wait_release(lv_indev_active());
-nav_replace_ex("weather", LV_SCR_LOAD_ANIM_MOVE_BOTTOM, 500);
+nav_replace_ex("system", LV_SCR_LOAD_ANIM_MOVE_RIGHT, 500);
 }
 }
 
