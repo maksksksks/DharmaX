@@ -52,15 +52,49 @@ extern "C" {
 #define STORE_BATTERY_VOLT_STEP  0.05f   // В
 #define STORE_RSSI_STEP          6       // дБ
 
-// Последний снимок погоды (источник - пакет телефона; значения в системе СИ)
+// ---------------------------------------------------------------------------
+// Погода (источник - пакет "weather" от телефона, ТЗ п. 1.2 / 2.1)
+// ---------------------------------------------------------------------------
+// Поля, которых не было в пакете, равны 0, а в маске `na` выставлен соответствующий бит:
+// экран показывает для них «—» (0 °C и «нет данных» иначе не различить).
+#define WEATHER_NA_TEMP     0x01
+#define WEATHER_NA_FEELS    0x02
+#define WEATHER_NA_WIND     0x04
+#define WEATHER_NA_PRESSURE 0x08
+#define WEATHER_NA_CLOUD    0x10
+#define WEATHER_NA_COND     0x20
+#define WEATHER_NA_PREC     0x40   // now: нет типа осадков; part: нет количества осадков
+#define WEATHER_NA_PROB     0x80   // now: нет силы осадков; part: нет вероятности осадков
+
+#define WEATHER_COND_MAX      11   // коды условий 0..11
+#define WEATHER_COND_UNKNOWN   3   // неизвестный код показываем как «Пасмурно»
+
 typedef struct {
-    float    temp_c;
-    float    feels_like_c;
-    float    wind_ms;
-    uint8_t  humidity_pct;
-    uint8_t  condition;      // код условий (трактует экран погоды)
-    uint32_t ts;             // Unix-время снимка, 0 = снимка нет
-} weather_snapshot_t;
+    int16_t  temp, feels;        // °C
+    uint16_t wind_x10;           // м/с * 10
+    uint16_t pressure_mm;
+    uint8_t  cloud_pct, cond, prec_type, prec_strength_pct;
+    bool     valid;              // в пакете был блок "c"
+    uint8_t  na;                 // WEATHER_NA_*: каких полей в пакете не было
+} weather_now_t;
+
+typedef struct {
+    uint8_t  part;               // 0..3: ночь, утро, день, вечер
+    int16_t  temp, feels;
+    uint16_t wind_x10, pressure_mm;
+    uint16_t prec_x10;           // мм * 10
+    uint8_t  cloud_pct, cond, prec_prob_pct;
+    uint8_t  na;                 // WEATHER_NA_*
+} weather_part_t;
+
+#define STORE_WEATHER_PARTS 4
+typedef struct {
+    char     loc[44];
+    uint32_t ts;                 // локальное время наблюдения
+    weather_now_t now;
+    uint8_t  parts_count;
+    weather_part_t parts[STORE_WEATHER_PARTS];
+} weather_report_t;              // 128 байт
 
 // Таймер обратного отсчёта. Время - монотонное esp_timer_get_time() (мкс с загрузки).
 typedef struct {
@@ -111,7 +145,9 @@ void store_del_news(const char *id, const char *grp);
  *  при перезапуске датчика (raw упал) счёт продолжается, после перезагрузки - с сохранённого значения. */
 void store_set_steps(uint32_t raw, float intensity);
 void store_set_battery(int percent, float voltage);
-void store_set_weather(const weather_snapshot_t *w);
+/** Сохраняет отчёт о погоде. Дедуп по memcmp нормализованной копии: событие
+ *  EVT_STORE_WEATHER_UPDATED (с копией weather_report_t) - только если отчёт изменился. */
+void store_set_weather_report(const weather_report_t *w);
 void store_set_link(bool connected);                    // BLE-связь с телефоном; при false RSSI сбрасывается
 void store_set_rssi(int8_t rssi_dbm);                   // STORE_RSSI_NONE = нет связи
 void store_set_timer(const timer_state_t *t);
@@ -147,7 +183,7 @@ bool     store_get_steps(motion_step_data_t *out);                 // false - ш
 void     store_get_step_buckets(uint16_t out[STORE_STEP_BUCKETS]);
 
 bool store_get_battery(battery_data_t *out);                      // false - ещё не измеряли
-bool store_get_weather(weather_snapshot_t *out);                  // false - снимка нет
+bool store_get_weather_report(weather_report_t *out);             // false - данных ещё нет
 bool store_get_link(void);                                        // true - телефон подключён
 bool store_get_rssi(int8_t *out);                                 // false - нет связи
 void store_get_timer(timer_state_t *out);                         // нет данных -> нулевое состояние (IDLE)

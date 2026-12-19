@@ -1,5 +1,6 @@
 #include "ble_notify_parser.h"
 
+#include <math.h>
 #include <string.h>
 
 #include "app_events.h"
@@ -144,6 +145,125 @@ static void handle_phone_status(cJSON *data) {
 }
 
 // ==========================================
+// Погода (ТЗ п. 1.2 / 2.2)
+// ==========================================
+
+static bool get_double(cJSON *obj, const char *key, double *out) {
+    cJSON *it = cJSON_GetObjectItemCaseSensitive(obj, key);
+    if (cJSON_IsNumber(it)) {
+        *out = it->valuedouble;
+        return true;
+    }
+    return false;
+}
+
+// Число с округлением и зажатием в [lo, hi]. false - поля нет (или оно не число).
+static bool get_clamped_int(cJSON *obj, const char *key, int lo, int hi, int *out) {
+    double d;
+    if (!get_double(obj, key, &d)) return false;
+    if (d < lo) d = lo;
+    if (d > hi) d = hi;
+    *out = (int)lround(d);
+    return true;
+}
+
+// Число с одним знаком после запятой: возвращает значение * 10, зажатое в [lo*10, hi*10].
+static bool get_clamped_x10(cJSON *obj, const char *key, int lo, int hi, int *out_x10) {
+    double d;
+    if (!get_double(obj, key, &d)) return false;
+    if (d < lo) d = lo;
+    if (d > hi) d = hi;
+    *out_x10 = (int)lround(d * 10.0);
+    return true;
+}
+
+// Усечение UTF-8 строки до границы символа: если последняя кириллическая буква
+// оказалась разрезана, обрезаем её целиком, чтобы шрифт не получил обрывок.
+static void utf8_trim_tail(char *s) {
+    size_t n = strlen(s);
+    size_t i = n;
+    while (i > 0 && ((unsigned char)s[i - 1] & 0xC0) == 0x80) i--;       // назад по продолжающим байтам
+    if (i == 0) return;
+    unsigned char lead = (unsigned char)s[i - 1];
+    size_t need = lead >= 0xF0 ? 4 : lead >= 0xE0 ? 3 : lead >= 0xC0 ? 2 : 1;
+    if (need > 1 && (n - (i - 1)) < need) s[i - 1] = '\0';
+}
+
+// Код условий: 0..11; любое другое значение (в т.ч. отрицательное) - «неизвестно» (3).
+// Поля нет вовсе - 0 и бит NA.
+static void get_cond(cJSON *obj, uint8_t *cond, uint8_t *na) {
+    int v;
+    if (!get_int(obj, "cd", &v)) { *cond = 0; *na |= WEATHER_NA_COND; return; }
+    *cond = (v >= 0 && v <= WEATHER_COND_MAX) ? (uint8_t)v : WEATHER_COND_UNKNOWN;
+}
+
+static void fill_weather_now(cJSON *c, weather_now_t *w) {
+    int v;
+    uint8_t na = 0;
+    if (get_clamped_int(c, "t", -90, 60, &v)) w->temp = (int16_t)v; else na |= WEATHER_NA_TEMP;
+    if (get_clamped_int(c, "f", -90, 60, &v)) w->feels = (int16_t)v; else na |= WEATHER_NA_FEELS;
+    if (get_clamped_x10(c, "w", 0, 60, &v)) w->wind_x10 = (uint16_t)v; else na |= WEATHER_NA_WIND;
+    if (get_clamped_int(c, "p", 500, 850, &v)) w->pressure_mm = (uint16_t)v; else na |= WEATHER_NA_PRESSURE;
+    if (get_clamped_int(c, "cl", 0, 100, &v)) w->cloud_pct = (uint8_t)v; else na |= WEATHER_NA_CLOUD;
+    get_cond(c, &w->cond, &na);
+    if (get_clamped_int(c, "pt", 0, 4, &v)) w->prec_type = (uint8_t)v; else na |= WEATHER_NA_PREC;
+    if (get_clamped_int(c, "ps", 0, 100, &v)) w->prec_strength_pct = (uint8_t)v; else na |= WEATHER_NA_PROB;
+    w->na = na;
+    w->valid = true;
+}
+
+static void fill_weather_part(cJSON *f, weather_part_t *w) {
+    int v;
+    uint8_t na = 0;
+    if (get_clamped_int(f, "n", 0, 3, &v)) w->part = (uint8_t)v;
+    if (get_clamped_int(f, "t", -90, 60, &v)) w->temp = (int16_t)v; else na |= WEATHER_NA_TEMP;
+    if (get_clamped_int(f, "f", -90, 60, &v)) w->feels = (int16_t)v; else na |= WEATHER_NA_FEELS;
+    if (get_clamped_x10(f, "w", 0, 60, &v)) w->wind_x10 = (uint16_t)v; else na |= WEATHER_NA_WIND;
+    if (get_clamped_int(f, "p", 500, 850, &v)) w->pressure_mm = (uint16_t)v; else na |= WEATHER_NA_PRESSURE;
+    if (get_clamped_int(f, "cl", 0, 100, &v)) w->cloud_pct = (uint8_t)v; else na |= WEATHER_NA_CLOUD;
+    get_cond(f, &w->cond, &na);
+    if (get_clamped_x10(f, "m", 0, 500, &v)) w->prec_x10 = (uint16_t)v; else na |= WEATHER_NA_PREC;
+    if (get_clamped_int(f, "r", 0, 100, &v)) w->prec_prob_pct = (uint8_t)v; else na |= WEATHER_NA_PROB;
+    w->na = na;
+}
+
+static void handle_weather(cJSON *data) {
+    cJSON *c = cJSON_GetObjectItemCaseSensitive(data, "c");
+    cJSON *f = cJSON_GetObjectItemCaseSensitive(data, "f");
+    if (!cJSON_IsObject(c) && !cJSON_IsArray(f)) {
+        ESP_LOGW(TAG, "weather: нет ни текущей погоды, ни прогноза - пакет пропущен");
+        return;
+    }
+
+    weather_report_t r;
+    memset(&r, 0, sizeof(r));                    // нули, в т.ч. байты выравнивания (для memcmp в store)
+
+    // loc: до 40 байт UTF-8 (буфер 44 с запасом), без обрыва символа посередине
+    char loc[41] = {0};
+    copy_str(data, "loc", loc, sizeof(loc));
+    utf8_trim_tail(loc);
+    memcpy(r.loc, loc, sizeof(loc));
+
+    double ts;
+    if (get_double(data, "ts", &ts) && ts > 0 && ts < 4294967295.0) r.ts = (uint32_t)ts;
+
+    if (cJSON_IsObject(c)) fill_weather_now(c, &r.now);
+
+    if (cJSON_IsArray(f)) {
+        cJSON *it;
+        cJSON_ArrayForEach(it, f) {
+            if (r.parts_count >= STORE_WEATHER_PARTS) break;     // приложение шлёт до 4, лишнее отбрасываем
+            if (!cJSON_IsObject(it)) continue;
+            fill_weather_part(it, &r.parts[r.parts_count]);
+            r.parts_count++;
+        }
+    }
+
+    ESP_LOGI(TAG, "Погода: %s, сейчас %d°, прогноз: %d частей", r.loc, r.now.temp, r.parts_count);
+    store_set_weather_report(&r);               // событие EVT_STORE_WEATHER_UPDATED - только при изменении
+}
+
+// ==========================================
 // Таблица диспетчеризации
 // ==========================================
 
@@ -160,6 +280,7 @@ static const packet_handler_t handlers[] = {
     {"news_new", handle_news_new},
     {"media", handle_media},
     {"phone_status", handle_phone_status},
+    {"weather", handle_weather},
 };
 
 void ble_notify_parse_json(const char *json) {

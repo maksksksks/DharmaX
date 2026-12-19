@@ -49,7 +49,7 @@ typedef enum {
     EVT_STORE_NEWS_REMOVED,          // -> notify_del_data
     EVT_STORE_STEPS_UPDATED,         // -> motion_step_data_t
     EVT_STORE_BATTERY_UPDATED,       // -> battery_data_t (только при заметном изменении)
-    EVT_STORE_WEATHER_UPDATED,       // -> weather_snapshot_t (см. svc_store.h)
+    EVT_STORE_WEATHER_UPDATED,       // -> weather_report_t (см. svc_store.h)
     EVT_STORE_RSSI_UPDATED,          // -> int8_t (dBm; INT8_MIN = телефон не подключён)
     EVT_STORE_MEDIA_UPDATED,         // -> media_data_t
     EVT_STORE_PHONE_STATUS_UPDATED,  // -> phone_status_data_t

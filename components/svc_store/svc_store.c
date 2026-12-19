@@ -97,7 +97,7 @@ static struct {
 static battery_data_t s_bat, s_bat_pub;       // s_bat_pub - последнее ОПУБЛИКОВАННОЕ
 static bool s_bat_valid, s_bat_pub_valid;
 
-static weather_snapshot_t s_weather;
+static weather_report_t s_weather;
 static bool s_weather_valid;
 
 static int8_t s_rssi = STORE_RSSI_NONE, s_rssi_pub = STORE_RSSI_NONE;
@@ -357,10 +357,50 @@ void store_set_battery(int percent, float voltage)
     if (publish_it) publish(EVT_STORE_BATTERY_UPDATED, &evt, sizeof(evt));
 }
 
-void store_set_weather(const weather_snapshot_t *w)
+// Нормализованная копия: нулевые хвосты строки и неиспользуемых элементов parts[],
+// нулевые байты выравнивания (память обнулена, поля присваиваются по одному) - иначе
+// memcmp видел бы "изменение" там, где его нет.
+static void weather_normalize(weather_report_t *dst, const weather_report_t *src)
+{
+    memset(dst, 0, sizeof(*dst));
+    size_t n = strnlen(src->loc, sizeof(dst->loc) - 1);
+    memcpy(dst->loc, src->loc, n);
+    dst->ts = src->ts;
+
+    dst->now.temp = src->now.temp;
+    dst->now.feels = src->now.feels;
+    dst->now.wind_x10 = src->now.wind_x10;
+    dst->now.pressure_mm = src->now.pressure_mm;
+    dst->now.cloud_pct = src->now.cloud_pct;
+    dst->now.cond = src->now.cond;
+    dst->now.prec_type = src->now.prec_type;
+    dst->now.prec_strength_pct = src->now.prec_strength_pct;
+    dst->now.valid = src->now.valid;
+    dst->now.na = src->now.na;
+
+    uint8_t cnt = src->parts_count < STORE_WEATHER_PARTS ? src->parts_count : STORE_WEATHER_PARTS;
+    dst->parts_count = cnt;
+    for (uint8_t i = 0; i < cnt; i++) {
+        const weather_part_t *s = &src->parts[i];
+        weather_part_t *d = &dst->parts[i];
+        d->part = s->part;
+        d->temp = s->temp;
+        d->feels = s->feels;
+        d->wind_x10 = s->wind_x10;
+        d->pressure_mm = s->pressure_mm;
+        d->prec_x10 = s->prec_x10;
+        d->cloud_pct = s->cloud_pct;
+        d->cond = s->cond;
+        d->prec_prob_pct = s->prec_prob_pct;
+        d->na = s->na;
+    }
+}
+
+void store_set_weather_report(const weather_report_t *w)
 {
     if (w == NULL) return;
-    weather_snapshot_t evt = *w;
+    weather_report_t evt;
+    weather_normalize(&evt, w);
     bool changed;
 
     if (!lock()) return;
@@ -538,7 +578,7 @@ bool store_get_battery(battery_data_t *out)
     return ok;
 }
 
-bool store_get_weather(weather_snapshot_t *out)
+bool store_get_weather_report(weather_report_t *out)
 {
     if (out == NULL || !lock()) return false;
     bool ok = s_weather_valid;
