@@ -99,9 +99,29 @@ static void format_number(double v, char *buf, size_t buf_sz)
 // =========================================================
 // ОТОБРАЖЕНИЕ
 // =========================================================
+// Подгонка выражения по ширине (ТЗ п. 3.8): сначала шрифт 44, если не влезает - 34,
+// если и так не влезает - обрезаем слева (в выражении важен его конец).
+#define EXPR_MAX_W (280 - 2 * 6)
+
+static int32_t text_width(const char *s, const lv_font_t *font)
+{
+    int32_t w = 0;
+    for (; *s; s++) w += lv_font_get_glyph_width(font, (uint8_t)*s, 0);
+    return w;
+}
+
+static void show_expression(const char *expr)
+{
+    const lv_font_t *font = &lv_font_montserrat_44;
+    if (text_width(expr, font) > EXPR_MAX_W) font = &lv_font_montserrat_34;
+    while (*expr && text_width(expr, font) > EXPR_MAX_W) expr++;     // срезаем слева, пока не влезет
+    lv_obj_set_style_text_font(ui_Label19, font, LV_PART_MAIN);
+    lv_label_set_text(ui_Label19, expr);
+}
+
 static void refresh_display(void)
 {
-    lv_label_set_text(ui_Label19, s_expr[0] ? s_expr : "0");
+    show_expression(s_expr[0] ? s_expr : "0");
 
     double result;
     if (s_expr[0] && eval_expr(s_expr, &result)) {
@@ -196,59 +216,12 @@ static void btn_cb(lv_event_t *e)
     else append_str(action);
 }
 
-// =========================================================
-// ОФОРМЛЕНИЕ + ПРИВЯЗКА
-// =========================================================
-static void style_button(lv_obj_t *btn, uint32_t bg_color, uint32_t text_color)
-{
-    lv_obj_set_style_bg_color(btn, lv_color_hex(bg_color), LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(btn, 255, LV_PART_MAIN);
-    lv_obj_set_style_radius(btn, 14, LV_PART_MAIN);
-    if (lv_obj_get_child_count(btn) > 0) {
-        lv_obj_t *lbl = lv_obj_get_child(btn, 0);
-        lv_obj_set_style_text_color(lbl, lv_color_hex(text_color), LV_PART_MAIN);
-    }
-}
-
-static void bind_button(lv_obj_t *btn, const char *action, bool is_op, bool is_equals)
-{
-    lv_obj_add_event_cb(btn, btn_cb, LV_EVENT_CLICKED, (void *)action);
-    if (is_equals) {
-        style_button(btn, UI_COLOR_ACCENT, 0x000000);
-    } else if (is_op) {
-        style_button(btn, UI_COLOR_SURFACE_ALT, UI_COLOR_ACCENT);
-    } else {
-        style_button(btn, UI_COLOR_SURFACE, UI_COLOR_TEXT_PRIMARY);
-    }
-}
-
 static void logic_init(void)
 {
     UI_APPLY_SCREEN_BG(ui_ScreenCalc);
     lv_obj_set_style_text_color(ui_Label19, lv_color_hex(UI_COLOR_TEXT_PRIMARY), LV_PART_MAIN);
     lv_obj_set_style_text_color(ui_Label20, lv_color_hex(UI_COLOR_TEXT_SECONDARY), LV_PART_MAIN);
-    lv_label_set_text(ui_Label22, "+/-"); // в SquareLine было "?" - задаём реальный смысл кнопки
-
-    bind_button(ui_Button1, "del", true, false);
-    bind_button(ui_Button2, "/", true, false);
-    bind_button(ui_Button3, "*", true, false);
-    bind_button(ui_Button4, "+", true, false);
-    bind_button(ui_Button5, "7", false, false);
-    bind_button(ui_Button6, "8", false, false);
-    bind_button(ui_Button7, "9", false, false);
-    bind_button(ui_Button8, "-", true, false);
-    bind_button(ui_Button9, "4", false, false);
-    bind_button(ui_Button10, "5", false, false);
-    bind_button(ui_Button11, "6", false, false);
-    bind_button(ui_Button12, "^", true, false);
-    bind_button(ui_Button13, "1", false, false);
-    bind_button(ui_Button14, "2", false, false);
-    bind_button(ui_Button15, "3", false, false);
-    bind_button(ui_Button16, "sqrt", true, false);
-    bind_button(ui_Button17, "+/-", true, false);
-    bind_button(ui_Button18, "0", false, false);
-    bind_button(ui_Button19, ".", false, false);
-    bind_button(ui_Button20, "=", false, true);
+    ui_ScreenCalc_build_keys(btn_cb);     // 20 кнопок по таблице, один общий колбэк
 
     s_expr[0] = '\0';
     refresh_display();
