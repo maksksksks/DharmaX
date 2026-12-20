@@ -1,4 +1,5 @@
 #include "screen_phone_logic.h"
+#include "player_clock.h"
 #include "ui.h"
 #include "app_events.h"
 #include "app_ui_lock.h"
@@ -7,6 +8,7 @@
 #include "esp_event.h"
 #include "esp_log.h"
 #include <stdio.h>
+#include <string.h>
 
 static const char *TAG = "SCREEN_PHONE";
 
@@ -20,6 +22,12 @@ static lv_obj_t *lbl_time_elapsed, *lbl_time_total;
 
 static bool s_is_playing = false;
 static app_evt_sub_t s_sub_media;
+
+// Ход позиции между пакетами (ТЗ п. 3.6): опорная точка + lv_timer 1 с, живёт только пока жив экран.
+// Тик перерисовывает только время и бар и работает только при воспроизведении (иначе таймер на паузе).
+static player_clock_t s_clock;
+static lv_timer_t *s_pos_timer = NULL;
+static uint32_t s_last_shown_sec = UINT32_MAX;        // что сейчас показано; чтобы не трогать виджеты зря
 
 // Стили общие для всех кнопок (один набор на экран, а не по 7 локальных копий)
 static lv_style_t st_btn, st_btn_pressed, st_play, st_play_pressed;
@@ -55,6 +63,8 @@ static void init_styles(void)
     s_styles_ready = true;
 }
 
+static void apply_timer_state(void);
+
 // Одна функция на все кнопки: код действия для телефона едет в user_data
 static void action_btn_cb(lv_event_t *e)
 {
@@ -67,6 +77,10 @@ static void play_btn_cb(lv_event_t *e)
     send_action_to_phone(ACTION_MEDIA_PLAY_PAUSE);
     s_is_playing = !s_is_playing;                    // оптимистично; точное состояние придёт из хранилища
     lv_label_set_text(lbl_play_icon, s_is_playing ? LV_SYMBOL_PAUSE : LV_SYMBOL_PLAY);
+    // Опорная точка = позиция в момент нажатия: иначе после паузы позиция "убежит" на время паузы
+    const uint32_t now = lv_tick_get();
+    player_clock_set(&s_clock, player_clock_pos_ms(&s_clock, now), s_clock.dur_ms, s_is_playing, now);
+    apply_timer_state();
 }
 
 // Круглая кнопка: диаметр, подпись/символ, шрифт, центр относительно центра экрана
@@ -89,18 +103,28 @@ static lv_obj_t *make_btn(const char *text, const lv_font_t *font, int32_t d, in
 }
 
 /*
- * Раскладка (экран 280 x 456), сверху вниз:
- *   название, исполнитель (шрифт 26)
- *   громкость -  / +
- *   квадрат: в вершинах -15 c, +15 c (сверху) и предыдущий, следующий (снизу),
- *            в центре квадрата - большая Play
- *   время, прогресс-бар (самый низ)
+ * Раскладка (экран 280 x 456), сверху вниз; координаты - центры кнопок (ТЗ п. 3.6):
+ *   название (y=10), исполнитель (y=46)
+ *   перемотка -15 c / +15 c            d=60  (74,106) / (206,106)
+ *   вершины виртуального квадрата со стороной 160 px вокруг Play:
+ *     громкость - / +                  d=88  (60,184) / (220,184)
+ *     Play / Pause в центре            d=104 (140,264)
+ *     предыдущий / следующий           d=88  (60,344) / (220,344)
+ *   время и прогресс-бар (самый низ)
+ *
+ * Отличие от ТЗ на 2 px: ТЗ даёт верхний ряд y=108 и вершины y=182, расстояние между центрами
+ * кнопок 75.3 px при сумме радиусов 30+44=74 (зазор 1.3 px, а требуется >= 4). Верхний ряд поднят
+ * на 2 px, а весь квадрат опущен на 2 px (184/264/344): зазор 5.2 px, квадрат по-прежнему 160 px,
+ * Play точно в его центре. Проверяется в host/render (scene_phone).
  */
-#define CX        140            // центр экрана по X
-#define SQ_CY     258            // центр квадрата по Y
-#define SQ_OFF    78             // от центра до вершин квадрата
-#define D_PLAY    108
-#define D_CORNER  72
+#define CX            140            // центр экрана по X
+#define D_SEEK        60
+#define SEEK_DX       66             // от центра экрана до кнопок перемотки по X
+#define SEEK_CY       106
+#define SQ_CY         264            // центр квадрата = центр Play
+#define SQ_OFF        80             // от центра до вершин квадрата (по X и по Y)
+#define D_PLAY        104
+#define D_CORNER      88
 
 static void build_player_ui(void)
 {
@@ -125,13 +149,13 @@ static void build_player_ui(void)
     lv_obj_set_style_text_color(lbl_artist, lv_color_hex(UI_COLOR_TEXT_SECONDARY), LV_PART_MAIN);
     lv_obj_set_style_text_font(lbl_artist, &lv_font_montserrat_26_cyrillic, LV_PART_MAIN);
 
-    // Громкость: две кнопки над квадратом
-    make_btn(LV_SYMBOL_VOLUME_MID, &lv_font_montserrat_30, 56, CX - 62, 112, false, action_btn_cb, ACTION_MEDIA_VOL_DOWN);
-    make_btn(LV_SYMBOL_VOLUME_MAX, &lv_font_montserrat_30, 56, CX + 62, 112, false, action_btn_cb, ACTION_MEDIA_VOL_UP);
+    // Верхний ряд: перемотка
+    make_btn("-15", &lv_font_montserrat_26_cyrillic, D_SEEK, CX - SEEK_DX, SEEK_CY, false, action_btn_cb, ACTION_MEDIA_SEEK_BACK);
+    make_btn("+15", &lv_font_montserrat_26_cyrillic, D_SEEK, CX + SEEK_DX, SEEK_CY, false, action_btn_cb, ACTION_MEDIA_SEEK_FWD);
 
-    // Вершины квадрата: сверху перемотка, снизу переключение треков
-    make_btn("-15", &lv_font_montserrat_26_cyrillic, D_CORNER, CX - SQ_OFF, SQ_CY - SQ_OFF, false, action_btn_cb, ACTION_MEDIA_SEEK_BACK);
-    make_btn("+15", &lv_font_montserrat_26_cyrillic, D_CORNER, CX + SQ_OFF, SQ_CY - SQ_OFF, false, action_btn_cb, ACTION_MEDIA_SEEK_FWD);
+    // Вершины квадрата: сверху громкость, снизу переключение треков
+    make_btn(LV_SYMBOL_VOLUME_MID, &lv_font_montserrat_30, D_CORNER, CX - SQ_OFF, SQ_CY - SQ_OFF, false, action_btn_cb, ACTION_MEDIA_VOL_DOWN);
+    make_btn(LV_SYMBOL_VOLUME_MAX, &lv_font_montserrat_30, D_CORNER, CX + SQ_OFF, SQ_CY - SQ_OFF, false, action_btn_cb, ACTION_MEDIA_VOL_UP);
     make_btn(LV_SYMBOL_PREV, &lv_font_montserrat_30, D_CORNER, CX - SQ_OFF, SQ_CY + SQ_OFF, false, action_btn_cb, ACTION_MEDIA_PREV);
     make_btn(LV_SYMBOL_NEXT, &lv_font_montserrat_30, D_CORNER, CX + SQ_OFF, SQ_CY + SQ_OFF, false, action_btn_cb, ACTION_MEDIA_NEXT);
 
@@ -163,6 +187,37 @@ static void build_player_ui(void)
     lv_obj_set_style_text_font(lbl_time_total, &lv_font_montserrat_14, LV_PART_MAIN);
 }
 
+// Позиция + бар из s_clock. Меняет виджеты только когда сменилась показываемая секунда.
+static void show_position(void)
+{
+    const uint32_t pos_ms = player_clock_pos_ms(&s_clock, lv_tick_get());
+    const uint32_t sec = pos_ms / 1000;
+    if (sec == s_last_shown_sec) return;
+    s_last_shown_sec = sec;
+
+    char buf[8];
+    format_mmss(sec, buf, sizeof(buf));
+    lv_label_set_text(lbl_time_elapsed, buf);
+
+    int32_t progress = 0;
+    if (s_clock.dur_ms > 0) progress = (int32_t)((uint64_t)pos_ms * 1000 / s_clock.dur_ms);
+    lv_bar_set_value(bar_progress, progress, LV_ANIM_OFF);   // анимация бара дороже, чем пользы от неё
+}
+
+static void apply_timer_state(void)
+{
+    if (s_pos_timer == NULL) return;
+    if (s_clock.playing) lv_timer_resume(s_pos_timer);
+    else lv_timer_pause(s_pos_timer);
+}
+
+static void pos_timer_cb(lv_timer_t *t)
+{
+    (void)t;
+    if (!s_clock.playing) return;      // страховка: на паузе таймер и так остановлен
+    show_position();
+}
+
 static void show_media(const media_data_t *m)
 {
     lv_label_set_text(lbl_title, m->title[0] ? m->title : "No media");
@@ -172,16 +227,14 @@ static void show_media(const media_data_t *m)
     lv_label_set_text(lbl_play_icon, s_is_playing ? LV_SYMBOL_PAUSE : LV_SYMBOL_PLAY);
 
     char buf[8];
-    format_mmss(m->position_sec, buf, sizeof(buf));
-    lv_label_set_text(lbl_time_elapsed, buf);
     format_mmss(m->duration_sec, buf, sizeof(buf));
     lv_label_set_text(lbl_time_total, buf);
 
-    int32_t progress = 0;
-    if (m->duration_sec > 0) {
-        progress = (int32_t)((uint64_t)m->position_sec * 1000 / m->duration_sec);
-    }
-    lv_bar_set_value(bar_progress, progress, LV_ANIM_OFF);   // анимация бара дороже, чем пользы от неё
+    // Новая опорная точка; тик включаем только при воспроизведении
+    player_clock_set(&s_clock, m->position_sec * 1000u, m->duration_sec * 1000u, m->is_playing, lv_tick_get());
+    s_last_shown_sec = UINT32_MAX;
+    show_position();
+    apply_timer_state();
 }
 
 static void media_event_handler(void *arg, esp_event_base_t base, int32_t id, void *event_data)
@@ -195,6 +248,10 @@ static void media_event_handler(void *arg, esp_event_base_t base, int32_t id, vo
 static void logic_init(void)
 {
     build_player_ui();
+    memset(&s_clock, 0, sizeof(s_clock));
+    s_last_shown_sec = UINT32_MAX;
+    s_pos_timer = lv_timer_create(pos_timer_cb, 1000, NULL);    // удаляется в logic_deinit()
+    lv_timer_pause(s_pos_timer);                                // включится, когда начнётся воспроизведение
     app_evt_subscribe(&s_sub_media, EVT_STORE_MEDIA_UPDATED, media_event_handler, NULL);
     media_data_t m;
     if (store_get_media(&m)) show_media(&m);      // последнее состояние плеера из хранилища
@@ -204,6 +261,7 @@ static void logic_init(void)
 static void logic_deinit(void)
 {
     app_evt_unsubscribe(&s_sub_media);
+    if (s_pos_timer) { lv_timer_delete(s_pos_timer); s_pos_timer = NULL; }
     s_is_playing = false;
     lbl_title = lbl_artist = NULL;
     lbl_play_icon = NULL;
