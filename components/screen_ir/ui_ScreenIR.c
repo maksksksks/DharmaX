@@ -1,10 +1,12 @@
 // Hand-written screen: экран-пульт для управления ИК-светодиодом.
-// TabView с 3 вкладками (Samsung / TCL / Extra), в каждой - вертикальный
-// скроллируемый список кнопок-строк (на экран помещается ~6 штук).
+// TabView с 3 вкладками (Samsung / TCL / Extra), в каждой - сетка квадратных кнопок
+// (2 колонки, вертикальная прокрутка без полос).
 
 #include "ui.h"
 #include "app_nav.h"
 #include "screen_ir_logic.h"
+
+LV_FONT_DECLARE(lv_font_montserrat_14_cyrillic);
 
 lv_obj_t * ui_ScreenIR = NULL;
 lv_obj_t * ui_IRTabView = NULL;
@@ -21,9 +23,18 @@ nav_replace_ex("sys", LV_SCR_LOAD_ANIM_MOVE_LEFT, 500);
 }
 
 // =========================================================
-// Строка-кнопка пульта: иконка/символ слева + подпись, вся ширина вкладки.
-// Высота и отступы подобраны так, чтобы на экран помещалось ~6 штук.
+// Сетка квадратных кнопок пульта (ТЗ п. 3.9)
 // =========================================================
+// Высота ряда прежнего списка H = 54 px (set_height(54); измерено рендером до правки: ряд 233 x 54).
+// Сторона квадрата S = 2 * H = 108 px.
+#define IR_ROW_H_OLD   54
+#define IR_BTN_S       (2 * IR_ROW_H_OLD)
+#define IR_PAD         8
+#define IR_GAP         8
+// Две колонки, если 2*S + 24 <= 280 (24 = два поля + зазор), иначе одна по центру
+#define IR_COLS        ((2 * IR_BTN_S + 3 * IR_PAD) <= 280 ? 2 : 1)
+#define IR_LIST_W      (IR_COLS * IR_BTN_S + (IR_COLS - 1) * IR_GAP + 2 * IR_PAD)
+
 typedef struct {
     ir_device_t device;
     ir_cmd_id_t cmd;
@@ -40,49 +51,72 @@ static void remote_row_event_cb(lv_event_t * e)
     screen_ir_handle_button(ud->device, ud->cmd);
 }
 
+// Общие стили на все кнопки; нажатие - смена цвета фона без анимаций
+static lv_style_t st_ir_btn, st_ir_btn_pr;
+static bool s_ir_styles_ready = false;
+
+static void init_ir_styles(void)
+{
+    if (s_ir_styles_ready) return;
+    lv_style_init(&st_ir_btn);
+    lv_style_set_radius(&st_ir_btn, 18);
+    lv_style_set_bg_opa(&st_ir_btn, LV_OPA_COVER);
+    lv_style_set_bg_color(&st_ir_btn, lv_color_hex(UI_COLOR_SURFACE));
+    lv_style_set_border_width(&st_ir_btn, 1);
+    lv_style_set_border_color(&st_ir_btn, lv_color_hex(UI_COLOR_BORDER));
+    lv_style_set_shadow_width(&st_ir_btn, 0);
+    lv_style_init(&st_ir_btn_pr);
+    lv_style_set_bg_color(&st_ir_btn_pr, lv_color_hex(UI_COLOR_SURFACE_ALT));
+    s_ir_styles_ready = true;
+}
+
+// Квадратная кнопка: символ сверху (30), подпись снизу (14 cyrillic, до 2 строк, по центру)
 static void make_remote_row(lv_obj_t * parent, const char * symbol, const char * text,
                             ir_device_t device, ir_cmd_id_t cmd)
 {
-    lv_obj_t * row = lv_button_create(parent);
-    lv_obj_set_width(row, lv_pct(94));
-    lv_obj_set_height(row, 54);
-    lv_obj_set_style_radius(row, 12, LV_PART_MAIN);
-    lv_obj_set_style_bg_color(row, lv_color_hex(UI_COLOR_SURFACE), LV_PART_MAIN);
-    lv_obj_set_style_bg_color(row, lv_color_hex(UI_COLOR_SURFACE_ALT), LV_STATE_PRESSED);
-    lv_obj_set_style_border_width(row, 1, LV_PART_MAIN);
-    lv_obj_set_style_border_color(row, lv_color_hex(UI_COLOR_BORDER), LV_PART_MAIN);
+    lv_obj_t * btn = lv_button_create(parent);
+    lv_obj_remove_style_all(btn);
+    lv_obj_add_style(btn, &st_ir_btn, LV_PART_MAIN);
+    lv_obj_add_style(btn, &st_ir_btn_pr, LV_PART_MAIN | LV_STATE_PRESSED);
+    lv_obj_set_size(btn, IR_BTN_S, IR_BTN_S);
+    lv_obj_remove_flag(btn, LV_OBJ_FLAG_SCROLLABLE);
 
     ir_btn_user_data_t * ud = lv_malloc(sizeof(ir_btn_user_data_t));
     ud->device = device;
     ud->cmd = cmd;
-    lv_obj_add_event_cb(row, remote_row_event_cb, LV_EVENT_ALL, ud);
+    lv_obj_add_event_cb(btn, remote_row_event_cb, LV_EVENT_ALL, ud);
 
-    lv_obj_t * lbl_icon = lv_label_create(row);
-    lv_label_set_text(lbl_icon, symbol);
-    lv_obj_align(lbl_icon, LV_ALIGN_LEFT_MID, 14, 0);
+    lv_obj_t * lbl_icon = lv_label_create(btn);
+    lv_label_set_text_static(lbl_icon, symbol);
+    lv_obj_align(lbl_icon, LV_ALIGN_TOP_MID, 0, 18);
     lv_obj_set_style_text_color(lbl_icon, lv_color_hex(UI_COLOR_ACCENT), LV_PART_MAIN);
-    lv_obj_set_style_text_font(lbl_icon, &lv_font_montserrat_20, LV_PART_MAIN);
+    lv_obj_set_style_text_font(lbl_icon, &lv_font_montserrat_30, LV_PART_MAIN);
 
-    lv_obj_t * lbl_text = lv_label_create(row);
-    lv_label_set_text(lbl_text, text);
-    lv_obj_align(lbl_text, LV_ALIGN_LEFT_MID, 52, 0);
+    lv_obj_t * lbl_text = lv_label_create(btn);
+    lv_label_set_text_static(lbl_text, text);
+    lv_obj_set_width(lbl_text, IR_BTN_S - 12);
+    lv_label_set_long_mode(lbl_text, LV_LABEL_LONG_WRAP);
+    lv_obj_set_style_text_align(lbl_text, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
+    lv_obj_align(lbl_text, LV_ALIGN_BOTTOM_MID, 0, -12);
     lv_obj_set_style_text_color(lbl_text, lv_color_hex(UI_COLOR_TEXT_PRIMARY), LV_PART_MAIN);
-    lv_obj_set_style_text_font(lbl_text, &lv_font_montserrat_14, LV_PART_MAIN);
+    lv_obj_set_style_text_font(lbl_text, &lv_font_montserrat_14_cyrillic, LV_PART_MAIN);
 }
 
 static lv_obj_t * make_tab_list(lv_obj_t * tab)
 {
+    init_ir_styles();
     lv_obj_t * list = lv_obj_create(tab);
     lv_obj_remove_style_all(list);
-    lv_obj_set_size(list, lv_pct(100), lv_pct(100));
-    lv_obj_set_flex_flow(list, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_flex_align(list, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_row(list, 8, LV_PART_MAIN);
-    lv_obj_set_style_pad_top(list, 6, LV_PART_MAIN);
-    lv_obj_set_style_pad_bottom(list, 6, LV_PART_MAIN);
+    lv_obj_set_size(list, IR_LIST_W, lv_pct(100));
+    lv_obj_align(list, LV_ALIGN_TOP_MID, 0, 0);          // колонки по центру экрана
+    lv_obj_set_flex_flow(list, LV_FLEX_FLOW_ROW_WRAP);
+    lv_obj_set_flex_align(list, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
+    lv_obj_set_style_pad_all(list, IR_PAD, LV_PART_MAIN);
+    lv_obj_set_style_pad_gap(list, IR_GAP, LV_PART_MAIN);
     lv_obj_add_flag(list, LV_OBJ_FLAG_SCROLLABLE);          // вертикальная прокрутка
     lv_obj_set_scroll_dir(list, LV_DIR_VER);
     lv_obj_set_scroll_snap_y(list, LV_SCROLL_SNAP_NONE);
+    lv_obj_set_scrollbar_mode(list, LV_SCROLLBAR_MODE_OFF);
     return list;
 }
 
