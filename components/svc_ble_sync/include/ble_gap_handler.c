@@ -12,6 +12,7 @@
 #include "esp_event.h"
 #include "esp_log.h"
 #include "esp_random.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "host/ble_hs.h"
@@ -63,6 +64,54 @@ static void store_empty_reset(void) {
 // CONNECT
 // ==========================================
 
+// ==========================================
+// Инициация безопасности
+// ==========================================
+// Раньше часы запрашивали шифрование сразу при каждом подключении. Если телефон уже сопряжён, он сам
+// начинает шифрование сохранённым ключом - два встречных запроса сталкивались, и соединение рвалось
+// ("после отключения не подключаются обратно"). Теперь для известного пира ждём инициативы телефона
+// SEC_WAIT_MS, и только если шифрования так и нет - запрашиваем сами. Новых пиров - сразу.
+#define SEC_WAIT_MS 2500
+
+static esp_timer_handle_t s_sec_timer = NULL;
+
+static bool peer_has_bond(const struct ble_gap_conn_desc *desc) {
+    struct ble_store_key_sec key;
+    struct ble_store_value_sec val;
+    memset(&key, 0, sizeof(key));
+    key.peer_addr = desc->peer_id_addr;
+    return ble_store_read_peer_sec(&key, &val) == 0 && val.ltk_present;
+}
+
+static void sec_timer_cb(void *arg) {
+    (void)arg;
+    const uint16_t h = ble_state.active_conn_handle;
+    if (h == 0) return;
+    struct ble_gap_conn_desc d;
+    if (ble_gap_conn_find(h, &d) != 0 || d.sec_state.encrypted) return;
+    ESP_LOGI(TAG, "Телефон не начал шифрование за %d мс - запрашиваем сами", SEC_WAIT_MS);
+    int rc = ble_gap_security_initiate(h);
+    if (rc != 0) ESP_LOGW(TAG, "security_initiate rc=%d", rc);
+}
+
+static void sec_defer_arm(void) {
+    if (s_sec_timer == NULL) {
+        const esp_timer_create_args_t a = { .callback = sec_timer_cb, .name = "ble_sec_wait" };
+        if (esp_timer_create(&a, &s_sec_timer) != ESP_OK) return;
+    }
+    esp_timer_stop(s_sec_timer);
+    esp_timer_start_once(s_sec_timer, SEC_WAIT_MS * 1000ULL);
+}
+
+// Ошибки шифрования, означающие "ключи сторон разошлись" (у телефона ключ есть, у нас нет, или наоборот)
+static bool is_key_mismatch(int status) {
+    return status == BLE_HS_HCI_ERR(BLE_ERR_PINKEY_MISSING) ||
+           status == BLE_HS_HCI_ERR(BLE_ERR_CONN_TERM_MIC) ||
+           status == BLE_HS_ENOENT;
+}
+
+static int s_key_mismatch_streak = 0;
+
 static void on_connect(struct ble_gap_event *event) {
     const uint16_t conn_handle = event->connect.conn_handle;
 
@@ -97,8 +146,11 @@ static void on_connect(struct ble_gap_event *event) {
     if (ble_gap_conn_find(conn_handle, &desc) == 0) {
         if (desc.sec_state.encrypted) {
             ESP_LOGI(TAG, "✓ Соединение уже зашифровано (bond восстановлен из NVS)");
+        } else if (peer_has_bond(&desc)) {
+            ESP_LOGI(TAG, "Пир сопряжён: ждём, пока телефон сам включит шифрование");
+            sec_defer_arm();
         } else {
-            ESP_LOGI(TAG, "⏳ Соединение не зашифровано. Инициируем запрос на сопряжение...");
+            ESP_LOGI(TAG, "⏳ Новый пир. Инициируем запрос на сопряжение...");
             int rc_sec = ble_gap_security_initiate(conn_handle);
             if (rc_sec != 0) {
                 ESP_LOGE(TAG, "Ошибка инициации безопасности: %d", rc_sec);
@@ -113,8 +165,10 @@ static void on_connect(struct ble_gap_event *event) {
 // DISCONNECT
 // ==========================================
 
-static void on_disconnect(void) {
-    ESP_LOGI(TAG, "Телефон отключен.");
+static void on_disconnect(struct ble_gap_event *event) {
+    // Причина обязательна в логе: 0x08 таймаут, 0x13 телефон сам, 0x3D ошибка шифрования (ключи разошлись)
+    ESP_LOGI(TAG, "Телефон отключен. reason=0x%02X", event->disconnect.reason & 0xFF);
+    if (s_sec_timer) esp_timer_stop(s_sec_timer);
     ble_state.active_conn_handle = 0;
     ble_state.log_subscribed = false;
     store_empty_reset();
@@ -134,12 +188,30 @@ static void on_disconnect(void) {
 static void on_enc_change(struct ble_gap_event *event) {
     ble_power_activity();
     if (event->enc_change.status == 0) {
+        s_key_mismatch_streak = 0;
         ESP_LOGI(TAG, "✓ Шифрование установлено успешно");
         esp_event_post(APP_EVENTS, EVT_BLE_CLOSE_PIN, NULL, 0, pdMS_TO_TICKS(100));
         svc_vibro_send_event(VIBRATION_EVENT_SINGLE_SHORT, LEVEL_MAX, DURATION_DEFAULT);
     } else {
-        ESP_LOGE(TAG, "✗ Ошибка шифрования: 0x%04X (%d) — НЕ трогаем bond, ждём восстановления",
-                 event->enc_change.status, event->enc_change.status);
+        const int status = event->enc_change.status;
+        if (!is_key_mismatch(status)) {
+            ESP_LOGE(TAG, "✗ Ошибка шифрования: 0x%04X (%d) — bond не трогаем (не похоже на расхождение ключей)", status, status);
+            return;
+        }
+        // Ключи разошлись. Одиночный сбой может быть случайным и портить хороший bond нельзя, поэтому стираем
+        // ключ этого пира только при ВТОРОМ подряд таком сбое: тогда телефон при следующем подключении
+        // сопрягается заново (PIN вводится один раз), без ручного "забыть устройство".
+        s_key_mismatch_streak++;
+        ESP_LOGE(TAG, "✗ Ключи не совпадают: 0x%04X, подряд: %d", status, s_key_mismatch_streak);
+        if (s_key_mismatch_streak >= 2) {
+            struct ble_gap_conn_desc d;
+            if (ble_gap_conn_find(event->enc_change.conn_handle, &d) == 0) {
+                ESP_LOGW(TAG, "Стираем устаревший ключ пира и разрываем связь: следующее подключение - новое сопряжение");
+                ble_store_util_delete_peer(&d.peer_id_addr);
+            }
+            s_key_mismatch_streak = 0;
+            ble_gap_terminate(event->enc_change.conn_handle, BLE_ERR_REM_USER_CONN_TERM);
+        }
     }
 }
 
@@ -234,7 +306,7 @@ static int on_repeat_pairing(struct ble_gap_event *event) {
 int ble_gap_event(struct ble_gap_event *event, void *arg) {
     switch (event->type) {
     case BLE_GAP_EVENT_CONNECT:        on_connect(event);      break;
-    case BLE_GAP_EVENT_DISCONNECT:     on_disconnect();        break;
+    case BLE_GAP_EVENT_DISCONNECT:     on_disconnect(event);   break;
     case BLE_GAP_EVENT_ENC_CHANGE:     on_enc_change(event);   break;
     case BLE_GAP_EVENT_SUBSCRIBE:      on_subscribe(event);    break;
     case BLE_GAP_EVENT_CONN_UPDATE:    ble_power_on_conn_update(event->conn_update.conn_handle); break;

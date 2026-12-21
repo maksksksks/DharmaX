@@ -21,6 +21,10 @@ static lv_obj_t *bar_progress;
 static lv_obj_t *lbl_time_elapsed, *lbl_time_total;
 
 static bool s_is_playing = false;
+static uint32_t s_toggle_tick = 0;          // когда пользователь нажал Play/Pause на часах
+static bool s_toggle_pending = false;
+#define TOGGLE_HOLD_MS   2000               // столько мы не даём "старому" пакету телефона вернуть иконку назад
+#define POS_JUMP_MS      2000               // меньшие расхождения позиции не применяем: часы ведут её сами
 static app_evt_sub_t s_sub_media;
 
 // Ход позиции между пакетами (ТЗ п. 3.6): опорная точка + lv_timer 1 с, живёт только пока жив экран.
@@ -76,6 +80,8 @@ static void play_btn_cb(lv_event_t *e)
     (void)e;
     send_action_to_phone(ACTION_MEDIA_PLAY_PAUSE);
     s_is_playing = !s_is_playing;                    // оптимистично; точное состояние придёт из хранилища
+    s_toggle_tick = lv_tick_get();
+    s_toggle_pending = true;
     lv_label_set_text(lbl_play_icon, s_is_playing ? LV_SYMBOL_PAUSE : LV_SYMBOL_PLAY);
     // Опорная точка = позиция в момент нажатия: иначе после паузы позиция "убежит" на время паузы
     const uint32_t now = lv_tick_get();
@@ -223,15 +229,32 @@ static void show_media(const media_data_t *m)
     lv_label_set_text(lbl_title, m->title[0] ? m->title : "No media");
     lv_label_set_text(lbl_artist, m->artist[0] ? m->artist : "-");
 
-    s_is_playing = m->is_playing;
-    lv_label_set_text(lbl_play_icon, s_is_playing ? LV_SYMBOL_PAUSE : LV_SYMBOL_PLAY);
-
     char buf[8];
     format_mmss(m->duration_sec, buf, sizeof(buf));
     lv_label_set_text(lbl_time_total, buf);
 
-    // Новая опорная точка; тик включаем только при воспроизведении
-    player_clock_set(&s_clock, m->position_sec * 1000u, m->duration_sec * 1000u, m->is_playing, lv_tick_get());
+    const uint32_t now = lv_tick_get();
+    bool playing = m->is_playing;
+
+    // Пакет, отправленный телефоном ДО нашего нажатия, приходит позже и показывает старое состояние:
+    // иконка Play/Pause мигала туда-обратно. В течение TOGGLE_HOLD_MS после нажатия верим себе.
+    if (s_toggle_pending) {
+        if (lv_tick_elaps(s_toggle_tick) < TOGGLE_HOLD_MS && playing != s_is_playing) playing = s_is_playing;
+        else s_toggle_pending = false;
+    }
+    s_is_playing = playing;
+    lv_label_set_text(lbl_play_icon, playing ? LV_SYMBOL_PAUSE : LV_SYMBOL_PLAY);
+
+    // Позицию из пакета применяем, только если она заметно (> POS_JUMP_MS) расходится с нашей, либо сменился
+    // трек/состояние: иначе каждая поправка раз в 15 с дёргала бы время на секунду туда-сюда.
+    const uint32_t new_pos = m->position_sec * 1000u;
+    const uint32_t new_dur = m->duration_sec * 1000u;
+    const uint32_t cur_pos = player_clock_pos_ms(&s_clock, now);
+    const uint32_t diff = cur_pos > new_pos ? cur_pos - new_pos : new_pos - cur_pos;
+    const bool same_stream = (s_clock.dur_ms == new_dur) && (s_clock.playing == playing);
+    if (!same_stream || diff >= POS_JUMP_MS) {
+        player_clock_set(&s_clock, new_pos, new_dur, playing, now);
+    }
     s_last_shown_sec = UINT32_MAX;
     show_position();
     apply_timer_state();
@@ -263,6 +286,7 @@ static void logic_deinit(void)
     app_evt_unsubscribe(&s_sub_media);
     if (s_pos_timer) { lv_timer_delete(s_pos_timer); s_pos_timer = NULL; }
     s_is_playing = false;
+    s_toggle_pending = false;
     lbl_title = lbl_artist = NULL;
     lbl_play_icon = NULL;
     bar_progress = NULL;

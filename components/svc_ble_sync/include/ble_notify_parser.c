@@ -21,8 +21,15 @@ static const char *TAG = "BLE_PARSE";
 static void copy_str(cJSON *obj, const char *key, char *dst, size_t dst_size) {
     cJSON *it = cJSON_GetObjectItemCaseSensitive(obj, key);
     if (cJSON_IsString(it) && it->valuestring != NULL) {
-        strncpy(dst, it->valuestring, dst_size - 1);
-        dst[dst_size - 1] = '\0';
+        // Копируем не больше dst_size-1 байт, но не обрываем многобайтовый символ UTF-8: иначе последняя
+        // кириллическая буква превращалась в мусор.
+        size_t n = strlen(it->valuestring);
+        if (n > dst_size - 1) {
+            n = dst_size - 1;
+            while (n > 0 && ((unsigned char)it->valuestring[n] & 0xC0) == 0x80) n--;   // n - начало символа, который не влез
+        }
+        memcpy(dst, it->valuestring, n);
+        dst[n] = '\0';
     }
 }
 
