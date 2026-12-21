@@ -12,6 +12,7 @@ typedef struct {
     bool running;
     bool advertising;
     bool initialized;
+    bool time_synced;           // телефон хотя бы раз записал время (для экрана «Система»)
     volatile bool bonds_loaded;
 
     // Соединение и характеристики

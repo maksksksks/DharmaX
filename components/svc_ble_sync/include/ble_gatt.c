@@ -47,6 +47,7 @@ static int time_chr_access(uint16_t conn_handle, uint16_t attr_handle,
 
     struct timeval tv = {.tv_sec = epoch_time, .tv_usec = 0};
     settimeofday(&tv, NULL);
+    ble_state.time_synced = true;
     esp_event_post(APP_EVENTS, EVT_BLE_TIME_SYNCED, NULL, 0, pdMS_TO_TICKS(100));
     svc_vibro_send_event(VIBRATION_EVENT_SINGLE_SHORT, LEVEL_MEDIUM, DURATION_DEFAULT);
     return 0;

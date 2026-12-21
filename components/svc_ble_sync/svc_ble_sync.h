@@ -1,6 +1,7 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stdint.h>
 #include <stdio.h>
 
 /**
@@ -21,6 +22,16 @@ bool svc_ble_sync_is_advertising(void);
 void svc_ble_sync_stop(void);
 
 void send_action_to_phone(uint8_t action_code);
+
+// Сведения о связи для экрана «Система» (можно звать из любой задачи)
+typedef struct {
+    bool rssi_valid;
+    int8_t rssi;
+    uint16_t mtu;        // 0, если нет соединения
+    int bonds;           // число сохранённых пар
+    bool time_synced;    // телефон присылал время после включения
+} svc_ble_link_info_t;
+void svc_ble_get_link_info(svc_ble_link_info_t *out);
 void svc_ble_delete_all_peers(void);
 
 // Любая реальная активность обмена с телефоном: на ~4 с включает быстрый интервал

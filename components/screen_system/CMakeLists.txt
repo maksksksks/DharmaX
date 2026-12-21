@@ -2,6 +2,8 @@ idf_component_register(
     SRCS
         "ui_ScreenSystem.c"
         "screen_system_logic.c"
+        "system_format.c"
+        "system_info.c"
     INCLUDE_DIRS "."
     REQUIRES
         lvgl
@@ -12,4 +14,16 @@ idf_component_register(
         app_nav
         spi_flash
         esp_timer
+        esp_hw_support
+        esp_system
+        esp_app_format
+        esp_driver_tsens
+        esp_common
+        heap
+        fatfs
+        bsp_display
+        svc_config
+        svc_store
+        svc_ble_sync
+        sd_card_bsp
 )

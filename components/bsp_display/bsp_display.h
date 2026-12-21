@@ -16,6 +16,9 @@ void bsp_display_backlight_attach(esp_lcd_panel_io_handle_t io_handle);
 // svc_auto_brightness.c уже вызывает именно эту функцию с процентами.
 void bsp_display_set_brightness(uint8_t percent);
 
+// Последняя запрошенная яркость, % (для экрана «Система»); 0, пока не задавали
+uint8_t bsp_display_get_brightness(void);
+
 #ifdef __cplusplus
 } /*extern "C"*/
 #endif

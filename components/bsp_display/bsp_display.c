@@ -3,14 +3,22 @@
 
 static const char *TAG = "BSP_DISPLAY";
 static esp_lcd_panel_io_handle_t s_bl_io_handle = NULL;
+static uint8_t s_brightness = 0;      // последнее запрошенное значение, %
 
 void bsp_display_backlight_attach(esp_lcd_panel_io_handle_t io_handle)
 {
     s_bl_io_handle = io_handle;
 }
 
+uint8_t bsp_display_get_brightness(void)
+{
+    return s_brightness;
+}
+
 void bsp_display_set_brightness(uint8_t percent)
 {
+    if (percent > 100) percent = 100;
+    s_brightness = percent;
     if (s_bl_io_handle == NULL) {
         ESP_LOGW(TAG, "backlight not attached yet - call bsp_display_backlight_attach() first");
         return;

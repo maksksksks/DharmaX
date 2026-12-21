@@ -1,3 +1,4 @@
+#include <string.h>
 #include "svc_ble_sync.h"
 #include "ble_advertise.h"
 #include "ble_bonds.h"
@@ -167,3 +168,19 @@ void svc_ble_sync_advertise_start(void) {
 bool svc_ble_sync_is_advertising(void) { return ble_state.advertising; }
 
 void svc_ble_sync_activity(void) { ble_power_activity(); }
+void svc_ble_get_link_info(svc_ble_link_info_t *out)
+{
+    memset(out, 0, sizeof(*out));
+    out->time_synced = ble_state.time_synced;
+    if (!ble_state.initialized) return;
+
+    int peers = 0;
+    if (ble_store_util_count(BLE_STORE_OBJ_TYPE_PEER_SEC, &peers) == 0) out->bonds = peers;
+
+    const uint16_t h = ble_state.active_conn_handle;
+    if (h != 0) {
+        int8_t rssi = 0;
+        if (ble_gap_conn_rssi(h, &rssi) == 0) { out->rssi_valid = true; out->rssi = rssi; }
+        out->mtu = ble_att_mtu(h);
+    }
+}
