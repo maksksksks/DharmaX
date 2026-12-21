@@ -7,7 +7,6 @@
 #include "app_nav.h"
 
 lv_obj_t * ui_ScreenWeatherDetails = NULL;
-lv_obj_t * ui_Label12 = NULL;
 // event funtions
 // event funtions
 void ui_event_ScreenWeatherDetails(lv_event_t * e)
@@ -28,16 +27,7 @@ void ui_ScreenWeatherDetails_screen_init(void)
     lv_obj_set_style_bg_color(ui_ScreenWeatherDetails, lv_color_hex(0x000000), LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_bg_opa(ui_ScreenWeatherDetails, 255, LV_PART_MAIN | LV_STATE_DEFAULT);
 
-    ui_Label12 = lv_label_create(ui_ScreenWeatherDetails);
-    lv_obj_set_width(ui_Label12, LV_SIZE_CONTENT);   /// 1
-    lv_obj_set_height(ui_Label12, LV_SIZE_CONTENT);    /// 1
-    lv_obj_set_x(ui_Label12, 0);
-    lv_obj_set_y(ui_Label12, -200);
-    lv_obj_set_align(ui_Label12, LV_ALIGN_CENTER);
-    lv_label_set_text(ui_Label12, "Weather2");
-    lv_obj_set_style_text_color(ui_Label12, lv_color_hex(0xFFFFFF), LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_text_opa(ui_Label12, 255, LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_text_font(ui_Label12, &lv_font_montserrat_34, LV_PART_MAIN | LV_STATE_DEFAULT);
+    // Содержимое (заголовок, таблица) создаёт screen_weatherdetails_logic.c (ТЗ п. 4.3)
 
     lv_obj_add_event_cb(ui_ScreenWeatherDetails, ui_event_ScreenWeatherDetails, LV_EVENT_ALL, NULL);
 
@@ -49,7 +39,6 @@ void ui_ScreenWeatherDetails_screen_destroy(void)
 
     // NULL screen variables
     ui_ScreenWeatherDetails = NULL;
-    ui_Label12 = NULL;
 
 }
 

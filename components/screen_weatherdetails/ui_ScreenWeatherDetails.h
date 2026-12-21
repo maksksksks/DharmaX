@@ -15,7 +15,6 @@ extern void ui_ScreenWeatherDetails_screen_init(void);
 extern void ui_ScreenWeatherDetails_screen_destroy(void);
 extern void ui_event_ScreenWeatherDetails(lv_event_t * e);
 extern lv_obj_t * ui_ScreenWeatherDetails;
-extern lv_obj_t * ui_Label12;
 // CUSTOM VARIABLES
 
 #ifdef __cplusplus

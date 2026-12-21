@@ -7,7 +7,6 @@
 #include "app_nav.h"
 
 lv_obj_t * ui_ScreenWeather = NULL;
-lv_obj_t * ui_Label11 = NULL;
 // event funtions
 // event funtions
 void ui_event_ScreenWeather(lv_event_t * e)
@@ -40,44 +39,8 @@ void ui_ScreenWeather_screen_init(void)
     lv_obj_set_style_bg_color(ui_ScreenWeather, lv_color_hex(0x000000), LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_bg_opa(ui_ScreenWeather, 255, LV_PART_MAIN | LV_STATE_DEFAULT);
 
-    ui_Label11 = lv_label_create(ui_ScreenWeather);
-    lv_obj_set_width(ui_Label11, LV_SIZE_CONTENT);   /// 1
-    lv_obj_set_height(ui_Label11, LV_SIZE_CONTENT);    /// 1
-    lv_obj_set_x(ui_Label11, 0);
-    lv_obj_set_y(ui_Label11, -200);
-    lv_obj_set_align(ui_Label11, LV_ALIGN_CENTER);
-    lv_label_set_text(ui_Label11, "Weather");
-    lv_obj_set_style_text_color(ui_Label11, lv_color_hex(0xFFFFFF), LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_text_opa(ui_Label11, 255, LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_text_font(ui_Label11, &lv_font_montserrat_34, LV_PART_MAIN | LV_STATE_DEFAULT);
+    // Содержимое (метки по ТЗ п. 4.2) создаёт screen_weather_logic.c; демо-метки и заголовок "Weather" убраны
 
-        // Красная надпись
-    lv_obj_t *label_red = lv_label_create(ui_ScreenWeather);
-    lv_label_set_text(label_red, "RED");
-    lv_obj_set_align(label_red, LV_ALIGN_CENTER);
-    lv_obj_set_y(label_red, -50);
-    lv_obj_set_style_text_color(label_red, lv_color_hex(0xFF0000), LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_text_opa(label_red, 255, LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_text_font(label_red, &lv_font_montserrat_34, LV_PART_MAIN | LV_STATE_DEFAULT);
-
-    // Зеленая надпись
-    lv_obj_t *label_green = lv_label_create(ui_ScreenWeather);
-    lv_label_set_text(label_green, "GREEN");
-    lv_obj_set_align(label_green, LV_ALIGN_CENTER);
-    lv_obj_set_y(label_green, 0);
-    lv_obj_set_style_text_color(label_green, lv_color_hex(0x00FF00), LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_text_opa(label_green, 255, LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_text_font(label_green, &lv_font_montserrat_34, LV_PART_MAIN | LV_STATE_DEFAULT);
-
-    // Синяя надпись
-    lv_obj_t *label_blue = lv_label_create(ui_ScreenWeather);
-    lv_label_set_text(label_blue, "BLUE");
-    lv_obj_set_align(label_blue, LV_ALIGN_CENTER);
-    lv_obj_set_y(label_blue, 50);
-    lv_obj_set_style_text_color(label_blue, lv_color_hex(0x0000FF), LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_text_opa(label_blue, 255, LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_text_font(label_blue, &lv_font_montserrat_34, LV_PART_MAIN | LV_STATE_DEFAULT);
-    
     lv_obj_add_event_cb(ui_ScreenWeather, ui_event_ScreenWeather, LV_EVENT_ALL, NULL);
 
 }
@@ -88,7 +51,6 @@ void ui_ScreenWeather_screen_destroy(void)
 
     // NULL screen variables
     ui_ScreenWeather = NULL;
-    ui_Label11 = NULL;
 
 }
 
