@@ -35,7 +35,8 @@ typedef enum { CFG_AOD_OFF = 0, CFG_AOD_ON = 1 } cfg_aod_mode_t;
     X(CFG_SCREEN_SLEEP,    U8,    0,   1,   1)          \
     X(CFG_SCREEN_TIMEOUT,  U16,   5,   300, 20)         \
     X(CFG_AUTO_BRIGHTNESS, U8,    0,   1,   1)          \
-    X(CFG_BLE_TX_POWER,    I8,   -12,  9,   3)
+    X(CFG_BLE_TX_POWER,    I8,   -12,  9,   3)          \
+    X(CFG_USB_MODE,        U8,    0,   2,   0)
 
 typedef enum {
 #define X(id, type, mn, mx, def) id,

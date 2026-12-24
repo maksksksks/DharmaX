@@ -15,7 +15,6 @@
 #include "esp_private/esp_clk.h"
 #include "esp_system.h"
 #include "esp_timer.h"
-#include "esp_vfs_fat.h"
 #include "sd_card_bsp.h"
 #include "svc_ble_sync.h"
 #include "svc_config.h"
@@ -31,6 +30,7 @@ static temperature_sensor_handle_t s_temp = NULL;
 
 void system_info_sensor_start(void)
 {
+    sd_card_probe_async();           // карта не смонтирована: проверяем в фоне, значение появится в течение пары секунд
     if (s_temp) return;
     temperature_sensor_config_t cfg = TEMPERATURE_SENSOR_CONFIG_DEFAULT(-10, 80);
     if (temperature_sensor_install(&cfg, &s_temp) != ESP_OK) { s_temp = NULL; return; }
@@ -106,13 +106,13 @@ void system_info_collect(sys_info_t *o)
     if (esp_read_mac(o->mac, ESP_MAC_BT) != ESP_OK) ESP_LOGW(TAG, "MAC BT не прочитан");
 
     // --- Карта SD ---
-    if (sd_card_is_mounted()) {
-        uint64_t total = 0, free_b = 0;
-        if (esp_vfs_fat_info(SD_MOUNT_POINT, &total, &free_b) == ESP_OK) {
-            o->sd_mounted = true;
-            o->sd_total = total;
-            o->sd_free = free_b;
-        }
+    // Карту монтирует только экран SD, поэтому здесь sd_card_is_mounted() почти всегда false. Берём живые данные, если
+    // карта смонтирована, иначе результат последней проверки (sd_card_probe_async() запускается при открытии экрана)
+    sd_card_info_t sdi;
+    if (sd_card_get_info(&sdi)) {
+        o->sd_mounted = true;
+        o->sd_total = sdi.total_bytes;
+        o->sd_free = sdi.free_bytes;
     }
 
     // --- Время ---

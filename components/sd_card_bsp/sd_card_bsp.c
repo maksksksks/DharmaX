@@ -6,6 +6,8 @@
 #include "sdmmc_cmd.h"
 #include "driver/sdmmc_host.h"
 #include "sd_card_bsp.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 
 #define PIN_NUM_MISO  40
 #define PIN_NUM_MOSI  39
@@ -15,7 +17,15 @@
 
 sdmmc_card_t *card = NULL;
 
-esp_err_t sd_card_mount(void)
+// ---------------------------------------------------------------------------
+// Проверка карты без «владельца» (для экранов «Система», меню USB): карту монтирует на время проверки и
+// размонтирует обратно, если её тем временем не взял экран SD или аудио (s_external).
+// ---------------------------------------------------------------------------
+static volatile bool s_probe_busy = false;    // идёт проверка: публичный sd_card_mount() подождёт, чтобы не смонтировать дважды
+static bool s_external = false;               // карту смонтировал кто-то через публичный sd_card_mount()
+static sd_card_info_t s_cache = { 0 };        // результат последней проверки (карта не смонтирована - берём отсюда)
+
+static esp_err_t do_mount(void)
 {
   if (card != NULL) return ESP_OK;
 
@@ -49,11 +59,75 @@ esp_err_t sd_card_mount(void)
   return ESP_OK;
 }
 
-void sd_card_unmount(void)
+static void do_unmount(void)
 {
   if (card == NULL) return;
   esp_vfs_fat_sdcard_unmount(SD_MOUNT_POINT, card);
   card = NULL;
+}
+
+esp_err_t sd_card_mount(void)
+{
+  // Идёт проверка (она монтирует карту на доли секунды): ждём её окончания, но не дольше 1.5 с
+  for (int i = 0; s_probe_busy && i < 150; i++) vTaskDelay(pdMS_TO_TICKS(10));
+  const esp_err_t err = do_mount();
+  if (err == ESP_OK) s_external = true;         // дальше карту держит вызвавший, проверка её не размонтирует
+  return err;
+}
+
+void sd_card_unmount(void)
+{
+  s_external = false;
+  do_unmount();
+}
+
+static void fill_info(sd_card_info_t *i)
+{
+  memset(i, 0, sizeof(*i));
+  if (card == NULL) return;
+  i->valid = true;
+  i->total_bytes = (uint64_t)card->csd.capacity * card->csd.sector_size;
+  uint64_t total = 0, free_b = 0;
+  if (esp_vfs_fat_info(SD_MOUNT_POINT, &total, &free_b) == ESP_OK) i->free_bytes = free_b;
+}
+
+esp_err_t sd_card_probe(sd_card_info_t *out)
+{
+  if (__sync_lock_test_and_set(&s_probe_busy, true)) {          // уже проверяют: отдаём прошлый результат
+    if (out) sd_card_get_info(out);
+    return ESP_ERR_INVALID_STATE;
+  }
+  esp_err_t err = ESP_OK;
+  bool we_mounted = false;
+  if (card == NULL) {
+    err = do_mount();
+    we_mounted = (err == ESP_OK);
+  }
+  fill_info(&s_cache);                                           // карты нет - valid = false
+  if (out) *out = s_cache;
+  if (we_mounted && !s_external) do_unmount();
+  __sync_lock_release(&s_probe_busy);
+  return err;
+}
+
+static void probe_task(void *arg)
+{
+  (void)arg;
+  sd_card_probe(NULL);
+  vTaskDelete(NULL);
+}
+
+void sd_card_probe_async(void)
+{
+  if (s_probe_busy) return;
+  xTaskCreate(probe_task, "sd_probe", 4096, NULL, 3, NULL);
+}
+
+bool sd_card_get_info(sd_card_info_t *out)
+{
+  if (card != NULL) fill_info(out);               // смонтирована - данные живые
+  else *out = s_cache;                            // нет - результат последней проверки
+  return out->valid;
 }
 
 bool sd_card_is_mounted(void) { return card != NULL; }

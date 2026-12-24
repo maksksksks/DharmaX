@@ -37,6 +37,7 @@
 #include "svc_store.h"
 #include "svc_timeutils.h"
 #include "svc_config.h"
+#include "svc_usb.h"
 #include "app_ui_lock.h"
 #include "drv_phtrz.h"
 #include "svc_auto_brightness.h"
@@ -363,4 +364,5 @@ void app_main(void) {
     ESP_ERROR_CHECK(esp_event_handler_register(APP_EVENTS, EVT_BLE_CLOSE_PIN, app_event_handler, NULL));
 
     svc_ble_sync_start();
+    svc_usb_init();                  // опрос кабеля USB; меню выбора режима открывает ui_usb_menu по EVT_USB_PLUGGED
 }

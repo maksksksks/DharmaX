@@ -59,6 +59,10 @@ typedef enum {
 
     // --- Настройки (svc_config) ---
     EVT_CONFIG_CHANGED,              // -> svc_config_changed_t {key, value}; только при реальном изменении
+
+    // --- USB (svc_usb, ТЗ п. 5.1) ---
+    EVT_USB_PLUGGED,                 // кабель подключён (после антидребезга 300 мс); данных нет
+    EVT_USB_UNPLUGGED,               // кабель отключён
 } app_event_id_t;
 
 // Данные, которые летят вместе с событием

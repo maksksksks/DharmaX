@@ -19,6 +19,7 @@
 #include "screen_ir_logic.h"
 #include "screen_aod_logic.h"
 
+#include "ui_usb_menu.h"
 #include "esp_log.h"
 
 static const char *TAG = "APP_UI";
@@ -58,6 +59,9 @@ void app_ui_init(void)
     //    Остальные экраны создаются лениво, по nav_push/nav_replace.
     nav_init(k_screens, sizeof(k_screens) / sizeof(k_screens[0]));
     nav_push(NAV_HOME_ID);
+
+    // 4. Оверлей выбора режима USB: слушает EVT_USB_PLUGGED/UNPLUGGED, не зависит от экранов (ТЗ п. 5.2)
+    ui_usb_menu_init();
 
     ESP_LOGI(TAG, "App UI initialized, home is up");
 }

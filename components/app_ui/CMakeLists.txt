@@ -24,4 +24,5 @@ idf_component_register(
         screen_sys
         screen_ir
         screen_aod
+        ui_usb_menu
 )

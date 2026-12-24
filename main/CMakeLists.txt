@@ -25,4 +25,5 @@ idf_component_register(
             svc_store
             svc_timeutils
             svc_config
+            svc_usb
 )
