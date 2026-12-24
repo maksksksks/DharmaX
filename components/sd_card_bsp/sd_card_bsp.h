@@ -3,6 +3,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include "esp_err.h"
+#include "sdmmc_cmd.h"      // sdmmc_card_t в sd_card_raw_open()
 // Точка монтирования FAT. Должна совпадать с тем, что используют экраны и svc_audio.
 #define SD_MOUNT_POINT "/sdcard"
 
@@ -27,6 +28,12 @@ esp_err_t sd_card_probe(sd_card_info_t *out);
 void sd_card_probe_async(void);
 // Живые данные, если карта смонтирована, иначе результат последней проверки. true - карта есть.
 bool sd_card_get_info(sd_card_info_t *out);
+
+// ---- «Сырой» доступ к карте без FATFS (режим «USB-диск»: карту целиком отдают USB-хосту) ----
+// Перед открытием карта должна быть размонтирована (sd_card_unmount()). Пока карта открыта так, sd_card_mount() и
+// sd_card_probe() её не трогают. sd_card_raw_close() освобождает хост SDMMC.
+esp_err_t sd_card_raw_open(sdmmc_card_t **out);
+void sd_card_raw_close(void);
 
 void SD_card_Init(void);   // оставлено для совместимости, вызывает sd_card_mount()
 float sd_cadr_get_value(void);

@@ -1,0 +1,5 @@
+## Зависимости компонента svc_usb (менеджер компонентов ESP-IDF).
+## esp_tinyusb нужен только режиму «USB-диск» (п. 5.3): сам стек собирается всегда, но классы USB выключены, пока в menuconfig
+## не включён CONFIG_TINYUSB_MSC_ENABLED, а USB-PHY TinyUSB занимает только при запуске режима. Код под API esp_tinyusb 3.x.
+dependencies:
+  espressif/esp_tinyusb: ">=3.0.0"

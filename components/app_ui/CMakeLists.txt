@@ -25,4 +25,5 @@ idf_component_register(
         screen_ir
         screen_aod
         ui_usb_menu
+        screen_usbdisk
 )

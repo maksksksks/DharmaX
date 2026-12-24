@@ -1,6 +1,9 @@
 #include "ui_usb_menu.h"
 
 #include "app_events.h"
+#include <string.h>
+
+#include "app_nav.h"
 #include "app_ui_lock.h"
 #include "esp_log.h"
 #include "sd_card_bsp.h"
@@ -44,6 +47,19 @@ static const entry_t ENTRIES[] = {
 // ---------------------------------------------------------------------------
 static void choose(svc_usb_mode_t mode)
 {
+    if (mode == SVC_USB_MODE_DISK) {
+        // Экран SD закрываем до запуска (его destroy размонтирует карту), потом показываем заглушку, и только затем
+        // стартуем режим: так экран успевает подписаться на события хода запуска.
+        ui_usb_menu_hide();
+        nav_back_to_home();
+        nav_push("usbdisk");
+        const esp_err_t err = svc_usb_select_mode(mode);
+        if (err != ESP_OK) {
+            ESP_LOGW(TAG, "USB-диск не запущен: %s", esp_err_to_name(err));
+            nav_back_to_home();
+        }
+        return;
+    }
     const esp_err_t err = svc_usb_select_mode(mode);
     if (err != ESP_OK) ESP_LOGW(TAG, "режим %d не применён: %s", (int)mode, esp_err_to_name(err));
     ui_usb_menu_hide();
@@ -175,7 +191,10 @@ bool ui_usb_menu_is_open(void) { return s_bg != NULL; }
 // ---------------------------------------------------------------------------
 static void usb_event_handler(void *arg, esp_event_base_t base, int32_t id, void *event_data)
 {
-    (void)arg; (void)base; (void)event_data;
+    (void)arg; (void)base;
+
+    // Подключение, оставшееся после нашей же перезагрузки (выход из режима «USB-диск»): меню не показываем
+    if (id == EVT_USB_PLUGGED && event_data != NULL && ((const svc_usb_plug_info_t *)event_data)->silent) return;
 
     // Тяжёлое и блокирующее - ДО блокировки LVGL: карта на экране «Система»/в меню не смонтирована (её монтирует только
     // экран SD), поэтому проверяем её здесь, в задаче событий, а не под блокировкой.

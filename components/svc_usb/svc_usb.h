@@ -3,6 +3,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include "esp_err.h"
+#include "sdkconfig.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -26,10 +27,40 @@ typedef enum {
     SVC_USB_MODE_CHARGE = 2,   // данные USB не используются, п. 5.4
 } svc_usb_mode_t;
 
-// Какие режимы реализованы в прошивке. MSC и «Только зарядка» требуют проверки на плате (схема, esp_tinyusb,
-// ток заряда) и пока выключены: меню показывает «USB-диск» неактивной, а «Только зарядка» скрывает (п. 5.2 ТЗ).
+// Какие режимы реализованы в прошивке.
+//  - «USB-диск» появляется сам, когда в проект добавлен espressif/esp_tinyusb и в menuconfig включён
+//    CONFIG_TINYUSB_MSC_ENABLED (см. docs/usb_mode.md); иначе меню показывает кнопку неактивной с подписью «не включено».
+//  - «Только зарядка» требует проверки на плате (ток заряда) и пока выключена: кнопка скрыта (п. 5.2 ТЗ).
+#ifdef CONFIG_TINYUSB_MSC_ENABLED
+#define SVC_USB_MSC_IMPLEMENTED            1
+#else
 #define SVC_USB_MSC_IMPLEMENTED            0
+#endif
 #define SVC_USB_CHARGE_ONLY_IMPLEMENTED    0
+
+// После выхода из режима «USB-диск» перезагружать часы (п. 5.3.4 ТЗ). Переключение USB-PHY обратно с TinyUSB на
+// USB-Serial/JTAG без перезагрузки на этой плате не проверено, поэтому по умолчанию 1 (надёжно: BLE-приложение
+// переподключается само, а меню при этом не показывается повторно). Если проверка на плате покажет, что возврат
+// без перезагрузки стабилен, - поставить 0 и записать здесь результат.
+#define SVC_USB_RESTART_AFTER_MSC          1
+
+/** Данные события EVT_USB_PLUGGED. silent: подключение «старое» (перезагрузка после режима «USB-диск») - меню не показывать. */
+typedef struct { bool silent; } svc_usb_plug_info_t;
+
+/** Ход режима «USB-диск» (данные события EVT_USB_MSC_STATE). */
+typedef enum {
+    SVC_USB_MSC_IDLE = 0,
+    SVC_USB_MSC_STARTING,
+    SVC_USB_MSC_ACTIVE,
+    SVC_USB_MSC_STOPPING,
+    SVC_USB_MSC_FAILED,
+} svc_usb_msc_state_t;
+typedef struct { svc_usb_msc_state_t state; int32_t err; } svc_usb_msc_status_t;   // err - esp_err_t при FAILED
+
+svc_usb_msc_state_t svc_usb_msc_get_state(void);
+
+/** Кнопка «Отключить» (и закрытие экрана-заглушки): остановить режим «USB-диск». Безопасна в любом состоянии. */
+void svc_usb_disk_release(void);
 
 /** Запустить опрос. Вызывать после svc_config_init() и esp_event_loop_create_default(). */
 esp_err_t svc_usb_init(void);
@@ -48,7 +79,8 @@ const char *svc_usb_mode_blocked_reason(svc_usb_mode_t mode);
 
 /**
  * Применить выбор из меню и записать его в CFG_USB_MODE. COM всегда успешен.
- * Остальные: ESP_ERR_NOT_SUPPORTED, пока режим не реализован (CFG_USB_MODE при этом не меняется).
+ * DISK: запускает режим «USB-диск» в фоне (ход - события EVT_USB_MSC_STATE); перед вызовом UI должен закрыть
+ * экран SD и открыть экран-заглушку. Недоступные режимы: ESP_ERR_NOT_SUPPORTED (CFG_USB_MODE не меняется).
  */
 esp_err_t svc_usb_select_mode(svc_usb_mode_t mode);
 

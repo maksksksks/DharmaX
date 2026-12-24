@@ -6,6 +6,7 @@
 #include "sdmmc_cmd.h"
 #include "driver/sdmmc_host.h"
 #include "sd_card_bsp.h"
+#include <stdlib.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
@@ -25,9 +26,27 @@ static volatile bool s_probe_busy = false;    // идёт проверка: пу
 static bool s_external = false;               // карту смонтировал кто-то через публичный sd_card_mount()
 static sd_card_info_t s_cache = { 0 };        // результат последней проверки (карта не смонтирована - берём отсюда)
 
+// Хост и слот SDMMC: общая конфигурация для монтирования FATFS и для «сырого» доступа (режим USB-диск)
+static void host_slot_config(sdmmc_host_t *host, sdmmc_slot_config_t *slot)
+{
+  *host = (sdmmc_host_t)SDMMC_HOST_DEFAULT();
+  // 20 МГц: по 1-bit через GPIO-матрицу надёжнее, чем 40, и тока меньше. Для аудио/списков хватает.
+  host->max_freq_khz = SDMMC_FREQ_DEFAULT;
+
+  *slot = (sdmmc_slot_config_t)SDMMC_SLOT_CONFIG_DEFAULT();
+  slot->width = 1;                    // на плате заведены CLK, CMD, D0 (D1/D2 подтянуты)
+  slot->clk = PIN_NUM_CLK;
+  slot->cmd = PIN_NUM_MOSI;
+  slot->d0 = PIN_NUM_MISO;
+  slot->flags |= SDMMC_SLOT_FLAG_INTERNAL_PULLUP;
+}
+
+static sdmmc_card_t *s_raw_card = NULL;       // карта, открытая без FATFS (отдана USB-хосту); card при этом NULL
+
 static esp_err_t do_mount(void)
 {
   if (card != NULL) return ESP_OK;
+  if (s_raw_card != NULL) return ESP_ERR_INVALID_STATE;     // карту держит USB-диск
 
   esp_vfs_fat_sdmmc_mount_config_t mount_config =
   {
@@ -37,16 +56,9 @@ static esp_err_t do_mount(void)
     .allocation_unit_size = 16 * 1024
   };
 
-  sdmmc_host_t host = SDMMC_HOST_DEFAULT();
-  // 20 МГц: по 1-bit через GPIO-матрицу надёжнее, чем 40, и тока меньше. Для аудио/списков хватает.
-  host.max_freq_khz = SDMMC_FREQ_DEFAULT;
-
-  sdmmc_slot_config_t slot_config = SDMMC_SLOT_CONFIG_DEFAULT();
-  slot_config.width = 1;                    // на плате заведены CLK, CMD, D0 (D1/D2 подтянуты)
-  slot_config.clk = PIN_NUM_CLK;
-  slot_config.cmd = PIN_NUM_MOSI;
-  slot_config.d0 = PIN_NUM_MISO;
-  slot_config.flags |= SDMMC_SLOT_FLAG_INTERNAL_PULLUP;
+  sdmmc_host_t host;
+  sdmmc_slot_config_t slot_config;
+  host_slot_config(&host, &slot_config);
 
   esp_err_t err = esp_vfs_fat_sdmmc_mount(SD_MOUNT_POINT, &host, &slot_config, &mount_config, &card);
   if (err != ESP_OK)
@@ -81,9 +93,48 @@ void sd_card_unmount(void)
   do_unmount();
 }
 
+esp_err_t sd_card_raw_open(sdmmc_card_t **out)
+{
+  if (out == NULL) return ESP_ERR_INVALID_ARG;
+  if (s_raw_card != NULL) { *out = s_raw_card; return ESP_OK; }
+  if (card != NULL) return ESP_ERR_INVALID_STATE;           // сначала sd_card_unmount()
+  for (int i = 0; s_probe_busy && i < 150; i++) vTaskDelay(pdMS_TO_TICKS(10));
+
+  sdmmc_host_t host;
+  sdmmc_slot_config_t slot;
+  host_slot_config(&host, &slot);
+
+  esp_err_t err = sdmmc_host_init();
+  if (err != ESP_OK) return err;
+  err = sdmmc_host_init_slot(host.slot, &slot);
+  if (err != ESP_OK) { sdmmc_host_deinit(); return err; }
+
+  sdmmc_card_t *c = calloc(1, sizeof(sdmmc_card_t));
+  if (c == NULL) { sdmmc_host_deinit(); return ESP_ERR_NO_MEM; }
+  err = sdmmc_card_init(&host, c);
+  if (err != ESP_OK) { free(c); sdmmc_host_deinit(); return err; }
+
+  s_raw_card = c;
+  *out = c;
+  return ESP_OK;
+}
+
+void sd_card_raw_close(void)
+{
+  if (s_raw_card == NULL) return;
+  sdmmc_host_deinit();
+  free(s_raw_card);
+  s_raw_card = NULL;
+}
+
 static void fill_info(sd_card_info_t *i)
 {
   memset(i, 0, sizeof(*i));
+  if (card == NULL && s_raw_card != NULL) {                 // карта отдана USB-хосту: объём известен, свободное - нет
+    i->valid = true;
+    i->total_bytes = (uint64_t)s_raw_card->csd.capacity * s_raw_card->csd.sector_size;
+    return;
+  }
   if (card == NULL) return;
   i->valid = true;
   i->total_bytes = (uint64_t)card->csd.capacity * card->csd.sector_size;
@@ -99,6 +150,12 @@ esp_err_t sd_card_probe(sd_card_info_t *out)
   }
   esp_err_t err = ESP_OK;
   bool we_mounted = false;
+  if (s_raw_card != NULL) {                                      // карта у USB-диска: не трогаем, берём живые данные
+    fill_info(&s_cache);
+    if (out) *out = s_cache;
+    __sync_lock_release(&s_probe_busy);
+    return ESP_OK;
+  }
   if (card == NULL) {
     err = do_mount();
     we_mounted = (err == ESP_OK);
@@ -125,7 +182,7 @@ void sd_card_probe_async(void)
 
 bool sd_card_get_info(sd_card_info_t *out)
 {
-  if (card != NULL) fill_info(out);               // смонтирована - данные живые
+  if (card != NULL || s_raw_card != NULL) fill_info(out);   // смонтирована/открыта - данные живые
   else *out = s_cache;                            // нет - результат последней проверки
   return out->valid;
 }

@@ -8,6 +8,15 @@
 #include "sd_card_bsp.h"
 #include "svc_config.h"
 #include "usb_debounce.h"
+#include "usb_msc_fsm.h"
+
+// svc_usb_msc.c
+void svc_usb_msc_init(void);
+esp_err_t svc_usb_msc_request_start(void);
+void svc_usb_msc_request_stop(void);
+bool svc_usb_msc_is_active(void);
+bool svc_usb_msc_link_present(void);
+bool svc_usb_msc_restarted_by_us(void);
 
 static const char *TAG = "SVC_USB";
 
@@ -18,6 +27,7 @@ static esp_timer_handle_t s_recheck_timer = NULL;
 static usb_debounce_t s_deb;
 static volatile bool s_plugged = false;
 static volatile svc_usb_mode_t s_mode = SVC_USB_MODE_COM;
+static bool s_first_plug_silent = false;      // после перезагрузки из режима «USB-диск» меню при том же кабеле не показываем
 
 /**
  * Есть ли кабель. Слабый символ: если по схеме платы найдётся VBUS-sense (GPIO/PMIC AXP2101), достаточно переопределить
@@ -26,6 +36,9 @@ static volatile svc_usb_mode_t s_mode = SVC_USB_MODE_COM;
  */
 __attribute__((weak)) bool svc_usb_vbus_present(void)
 {
+    // В режиме «USB-диск» USB-PHY занят TinyUSB, usb_serial_jtag_is_connected() там не работает: о кабеле судим
+    // по событиям TinyUSB (пока шины нет дольше 3 с - кабель выдернут или ПК уснул)
+    if (svc_usb_msc_is_active()) return svc_usb_msc_link_present();
     return usb_serial_jtag_is_connected();
 }
 
@@ -41,12 +54,15 @@ static void sample(void)
         s_plugged = true;
         s_mode = SVC_USB_MODE_COM;           // при каждом новом подключении меню показывается заново, выбор не применяется молча
         ESP_LOGI(TAG, "USB подключён");
-        esp_event_post(APP_EVENTS, EVT_USB_PLUGGED, NULL, 0, pdMS_TO_TICKS(100));
+        svc_usb_plug_info_t info = { .silent = s_first_plug_silent };
+        s_first_plug_silent = false;
+        esp_event_post(APP_EVENTS, EVT_USB_PLUGGED, &info, sizeof(info), pdMS_TO_TICKS(100));
     } else if (ev == USB_DEB_UNPLUGGED) {
         s_plugged = false;
         s_mode = SVC_USB_MODE_COM;
         ESP_LOGI(TAG, "USB отключён");
         esp_event_post(APP_EVENTS, EVT_USB_UNPLUGGED, NULL, 0, pdMS_TO_TICKS(100));
+        svc_usb_msc_request_stop();                 // кабель выдернули в режиме «USB-диск» - остановить его
     }
     // Изменение замечено, но ещё не подтверждено: один повторный замер через 300 мс
     if (usb_debounce_pending(&s_deb) && s_recheck_timer) {
@@ -62,6 +78,8 @@ esp_err_t svc_usb_init(void)
 {
     if (s_poll_timer) return ESP_OK;
     usb_debounce_init(&s_deb, false);
+    svc_usb_msc_init();
+    s_first_plug_silent = svc_usb_msc_restarted_by_us();
 
     const esp_timer_create_args_t poll = { .callback = poll_cb, .name = "usb_poll" };
     const esp_timer_create_args_t recheck = { .callback = recheck_cb, .name = "usb_recheck" };
@@ -76,6 +94,7 @@ esp_err_t svc_usb_init(void)
 
 bool svc_usb_is_plugged(void) { return s_plugged; }
 svc_usb_mode_t svc_usb_get_mode(void) { return s_mode; }
+void svc_usb_disk_release(void) { svc_usb_msc_request_stop(); }
 
 bool svc_usb_mode_implemented(svc_usb_mode_t mode)
 {
@@ -102,6 +121,10 @@ const char *svc_usb_mode_blocked_reason(svc_usb_mode_t mode)
 esp_err_t svc_usb_select_mode(svc_usb_mode_t mode)
 {
     if (mode != SVC_USB_MODE_COM && svc_usb_mode_blocked_reason(mode) != NULL) return ESP_ERR_NOT_SUPPORTED;
+    if (mode == SVC_USB_MODE_DISK) {
+        const esp_err_t err = svc_usb_msc_request_start();      // асинхронно; результат - EVT_USB_MSC_STATE
+        if (err != ESP_OK) return err;
+    }
     s_mode = mode;
     svc_config_set_u8(CFG_USB_MODE, (uint8_t)mode);
     return ESP_OK;

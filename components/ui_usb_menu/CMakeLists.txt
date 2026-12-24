@@ -10,4 +10,5 @@ idf_component_register(
         svc_usb
         svc_screen_sleep
         sd_card_bsp
+        app_nav
 )
