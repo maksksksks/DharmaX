@@ -92,7 +92,12 @@ void system_format(const sys_info_t *in, sys_view_t *out)
     SET(SYS_ROW_MAC, "%02X:%02X:%02X:%02X:%02X:%02X", in->mac[0], in->mac[1], in->mac[2], in->mac[3], in->mac[4], in->mac[5]);
 
     // ---------------- Карта SD ----------------
-    if (!in->sd_mounted) {
+    if (in->sd_usb) {                              // карта у компьютера: свободное место не видно
+        char t[16];
+        system_format_bytes(in->sd_total, t, sizeof(t));
+        if (in->sd_total > 0) SET(SYS_ROW_SD, "занята USB-диском, %s", t);
+        else                  SET(SYS_ROW_SD, "занята USB-диском");
+    } else if (!in->sd_mounted) {
         SET(SYS_ROW_SD, "нет карты");
     } else {
         char t[16], f[16];

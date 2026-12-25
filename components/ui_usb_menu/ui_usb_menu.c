@@ -9,6 +9,7 @@
 #include "sd_card_bsp.h"
 #include "svc_screen_sleep.h"
 #include "svc_usb.h"
+#include "svc_vibro.h"
 #include "ui_theme.h"
 
 LV_FONT_DECLARE(lv_font_montserrat_14_cyrillic);
@@ -48,16 +49,13 @@ static const entry_t ENTRIES[] = {
 static void choose(svc_usb_mode_t mode)
 {
     if (mode == SVC_USB_MODE_DISK) {
-        // Экран SD закрываем до запуска (его destroy размонтирует карту), потом показываем заглушку, и только затем
-        // стартуем режим: так экран успевает подписаться на события хода запуска.
+        // Никакого постоянного экрана: часы работают как обычно, пока карта у компьютера. Единственное, что закрываем, -
+        // экран SD (карта у него уходит из-под ног); сервис карты после этого отказывает всем остальным.
         ui_usb_menu_hide();
-        nav_back_to_home();
-        nav_push("usbdisk");
-        const esp_err_t err = svc_usb_select_mode(mode);
-        if (err != ESP_OK) {
-            ESP_LOGW(TAG, "USB-диск не запущен: %s", esp_err_to_name(err));
-            nav_back_to_home();
-        }
+        const char *cur = nav_current_id();
+        if (cur != NULL && strcmp(cur, "sd") == 0) nav_back_to_home();
+        const esp_err_t err = svc_usb_select_mode(mode);       // запуск в фоне; результат - вибрация (см. msc_event_handler)
+        if (err != ESP_OK) ESP_LOGW(TAG, "USB-диск не запущен: %s", esp_err_to_name(err));
         return;
     }
     const esp_err_t err = svc_usb_select_mode(mode);
@@ -215,8 +213,21 @@ static void usb_event_handler(void *arg, esp_event_base_t base, int32_t id, void
     app_ui_unlock();
 }
 
+// Отклик на ход режима «USB-диск» без экрана: одна короткая вибрация - готово, две - не удалось.
+static app_evt_sub_t s_sub_msc;
+
+static void msc_event_handler(void *arg, esp_event_base_t base, int32_t id, void *event_data)
+{
+    (void)arg; (void)base; (void)id;
+    if (event_data == NULL) return;
+    const svc_usb_msc_status_t st = *(const svc_usb_msc_status_t *)event_data;
+    if (st.state == SVC_USB_MSC_ACTIVE) svc_vibro_send_event(VIBRATION_EVENT_SINGLE_SHORT, LEVEL_MEDIUM, DURATION_DEFAULT);
+    else if (st.state == SVC_USB_MSC_FAILED) svc_vibro_send_event(VIBRATION_EVENT_DOUBLE_SHORT, LEVEL_HIGH, DURATION_DEFAULT);
+}
+
 void ui_usb_menu_init(void)
 {
+    app_evt_subscribe(&s_sub_msc, EVT_USB_MSC_STATE, msc_event_handler, NULL);
     app_evt_subscribe(&s_sub_plug, EVT_USB_PLUGGED, usb_event_handler, NULL);
     app_evt_subscribe(&s_sub_unplug, EVT_USB_UNPLUGGED, usb_event_handler, NULL);
 }

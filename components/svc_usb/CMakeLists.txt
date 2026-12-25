@@ -18,5 +18,6 @@ idf_component_register(
         sd_card_bsp
         freertos
         esp_system
+        hal
         svc_audio
 )

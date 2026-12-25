@@ -16,6 +16,7 @@
 #include "usb_msc_fsm.h"
 
 #if SVC_USB_MSC_IMPLEMENTED
+#include "hal/usb_serial_jtag_ll.h"
 #include "svc_audio.h"
 #include "tinyusb.h"
 #include "tinyusb_default_config.h"
@@ -114,9 +115,10 @@ bool svc_usb_msc_link_present(void)
 
 static esp_err_t platform_start(void)
 {
-    svc_audio_stop();               // плеер читает карту
-    sd_card_unmount();              // FATFS часов отпускаем: карта целиком принадлежит хосту ("только для хоста")
+    svc_audio_stop();               // плеер читает карту: файлы закрыть до снятия FATFS
 
+    // sd_card_raw_open() сам снимает FATFS часов (даже закреплённую в настройках) и отдаёт карту целиком хосту;
+    // пока она у USB, сервис карты отказывает всем остальным (экран SD, плеер, настройки)
     sdmmc_card_t *card = NULL;
     esp_err_t err = sd_card_raw_open(&card);
     if (err != ESP_OK) { ESP_LOGE(TAG, "карта не открылась: %s", esp_err_to_name(err)); return err; }
@@ -148,9 +150,20 @@ static esp_err_t platform_start(void)
     return ESP_OK;
 }
 
+// Вернуть внутренний USB-PHY блоку USB-Serial/JTAG (его забрал OTG для TinyUSB): после этого компьютер снова видит
+// «Espressif USB JTAG/serial», а usb_serial_jtag_is_connected() снова работает. Без перезагрузки.
+static void restore_usb_serial_jtag(void)
+{
+    usb_serial_jtag_ll_phy_enable_external(false);   // sw_usb_phy_sel = 0: PHY -> USB-Serial/JTAG
+    usb_serial_jtag_ll_phy_enable_pad(true);
+}
+
 static void platform_stop(void)
 {
     tinyusb_driver_uninstall();
+#if !SVC_USB_RESTART_AFTER_MSC
+    restore_usb_serial_jtag();                        // после перезагрузки PHY и так у USB-Serial/JTAG
+#endif
     for (int i = 0; i < 20 && s_storage; i++) {                 // отложенные записи ещё могут сбрасываться на карту
         const esp_err_t err = tinyusb_msc_delete_storage(s_storage);
         if (err != ESP_ERR_INVALID_STATE) break;

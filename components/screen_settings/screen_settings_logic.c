@@ -1,6 +1,10 @@
 #include "screen_settings_logic.h"
 #include "ui.h"
 #include "esp_log.h"
+#include "app_events.h"
+#include "app_ui_lock.h"
+#include "sd_card_bsp.h"
+#include "svc_audio.h"
 #include "svc_auto_brightness.h"
 #include "svc_battery_monitor.h"
 #include "svc_ble_sync.h"
@@ -12,8 +16,9 @@
 
 static const char *TAG = "SCREEN_SETTINGS";
 
-static lv_obj_t *sw_auto_brightness, *sw_screen_sleep, *sw_battery_monitor, *sw_lighting_monitor, *sw_ble_sync;
-static lv_obj_t *lbl_status_auto_brightness, *lbl_status_screen_sleep, *lbl_status_battery, *lbl_status_lighting, *lbl_status_ble;
+static lv_obj_t *sw_auto_brightness, *sw_screen_sleep, *sw_battery_monitor, *sw_lighting_monitor, *sw_ble_sync, *sw_sd_card;
+static lv_obj_t *lbl_status_auto_brightness, *lbl_status_screen_sleep, *lbl_status_battery, *lbl_status_lighting, *lbl_status_ble, *lbl_status_sd;
+static app_evt_sub_t s_sub_msc;               // ход режима «USB-диск»: строка карты следит за владельцем карты
 static lv_obj_t *scroll_container;
 static lv_timer_t *s_ble_check_timer = NULL;
 
@@ -91,6 +96,68 @@ static void ble_check_timer_cb(lv_timer_t *timer)
     else if (svc_ble_sync_is_running()) set_status_label(lbl_status_ble, true, "ON");
     lv_timer_delete(timer);
     s_ble_check_timer = NULL;   // одноразовый таймер, удаляет сам себя
+}
+
+// ---------------------------------------------------------------------------
+// Карта памяти: смонтировать и держать / извлечь
+// ---------------------------------------------------------------------------
+// ON    - карта смонтирована и остаётся смонтированной (экран SD и плеер её не размонтируют)
+// OFF   - карта извлечена из сервиса (безопасно вынимать); экран SD монтирует её сам на время работы
+// USB   - карту целиком держит компьютер (режим «USB-диск»): переключатель заблокирован
+static void refresh_sd_row(void)
+{
+    if (sw_sd_card == NULL) return;
+    switch (sd_card_get_state()) {
+    case SD_STATE_USB:
+        lv_obj_remove_state(sw_sd_card, LV_STATE_CHECKED);
+        lv_obj_add_state(sw_sd_card, LV_STATE_DISABLED);
+        lv_label_set_text(lbl_status_sd, "USB");
+        lv_obj_set_style_text_color(lbl_status_sd, lv_color_hex(UI_COLOR_ACCENT), LV_PART_MAIN);
+        return;
+    case SD_STATE_PINNED:
+        lv_obj_add_state(sw_sd_card, LV_STATE_CHECKED);
+        set_status_label(lbl_status_sd, true, "ON");
+        break;
+    case SD_STATE_MOUNTED:           // карту сейчас использует экран/плеер: считаем её не закреплённой
+    case SD_STATE_IDLE:
+    default:
+        lv_obj_remove_state(sw_sd_card, LV_STATE_CHECKED);
+        set_status_label(lbl_status_sd, false, "OFF");
+        break;
+    }
+    lv_obj_remove_state(sw_sd_card, LV_STATE_DISABLED);
+}
+
+static void sw_sd_card_cb(lv_event_t *e)
+{
+    (void)e;
+    const bool want = lv_obj_has_state(sw_sd_card, LV_STATE_CHECKED);
+    if (sd_card_is_usb_owned()) {                   // карта у компьютера: отказ
+        refresh_sd_row();
+        return;
+    }
+    if (want) {
+        const esp_err_t err = sd_card_pin();
+        if (err != ESP_OK) {                        // нет карты / не читается
+            ESP_LOGW(TAG, "карта не смонтирована: %s", esp_err_to_name(err));
+            lv_obj_remove_state(sw_sd_card, LV_STATE_CHECKED);
+            lv_label_set_text(lbl_status_sd, "NO CARD");
+            lv_obj_set_style_text_color(lbl_status_sd, lv_color_hex(UI_COLOR_DANGER), LV_PART_MAIN);
+            return;
+        }
+    } else {
+        svc_audio_stop();                           // звук привязан к файлам карты
+        sd_card_unpin();
+    }
+    refresh_sd_row();
+}
+
+static void msc_event_handler(void *arg, esp_event_base_t base, int32_t id, void *event_data)
+{
+    (void)arg; (void)base; (void)id; (void)event_data;
+    if (!app_ui_lock(200)) return;
+    if (sw_sd_card != NULL) refresh_sd_row();
+    app_ui_unlock();
 }
 
 static void delete_keys_btn_cb(lv_event_t *e)
@@ -174,6 +241,8 @@ static void build_ui(void)
                        &sw_lighting_monitor, &lbl_status_lighting);
     create_setting_row("Bluetooth", "BLE time sync", sw_ble_sync_cb,
                        &sw_ble_sync, &lbl_status_ble);
+    create_setting_row("SD Card", "Mount / eject card", sw_sd_card_cb,
+                       &sw_sd_card, &lbl_status_sd);
 
     lv_obj_t *btn_delete = lv_button_create(scroll_container);
     lv_obj_set_size(btn_delete, lv_pct(100), 50);
@@ -211,6 +280,9 @@ static void apply_initial_state(void)
     lv_obj_add_state(sw_lighting_monitor, LV_STATE_CHECKED);
     set_status_label(lbl_status_lighting, true, "ON");
 
+    refresh_sd_row();
+    app_evt_subscribe(&s_sub_msc, EVT_USB_MSC_STATE, msc_event_handler, NULL);
+
     if (svc_ble_sync_is_running()) {
         lv_obj_add_state(sw_ble_sync, LV_STATE_CHECKED);
         s_ble_check_timer = lv_timer_create(ble_check_timer_cb, 2000, NULL);
@@ -228,10 +300,11 @@ static void logic_init(void)
 
 static void logic_deinit(void)
 {
-    if (s_ble_check_timer) { lv_timer_delete(s_ble_check_timer); s_ble_check_timer = NULL; }
-    sw_auto_brightness = sw_screen_sleep = sw_battery_monitor = sw_lighting_monitor = sw_ble_sync = NULL;
+    app_evt_unsubscribe(&s_sub_msc);                                                      // 1) подписки
+    if (s_ble_check_timer) { lv_timer_delete(s_ble_check_timer); s_ble_check_timer = NULL; }   // 2) таймеры
+    sw_auto_brightness = sw_screen_sleep = sw_battery_monitor = sw_lighting_monitor = sw_ble_sync = sw_sd_card = NULL;   // 3) указатели
     lbl_status_auto_brightness = lbl_status_screen_sleep = lbl_status_battery = NULL;
-    lbl_status_lighting = lbl_status_ble = NULL;
+    lbl_status_lighting = lbl_status_ble = lbl_status_sd = NULL;
     scroll_container = NULL;
 }
 

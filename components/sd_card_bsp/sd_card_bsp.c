@@ -24,6 +24,8 @@ sdmmc_card_t *card = NULL;
 // ---------------------------------------------------------------------------
 static volatile bool s_probe_busy = false;    // идёт проверка: публичный sd_card_mount() подождёт, чтобы не смонтировать дважды
 static bool s_external = false;               // карту смонтировал кто-то через публичный sd_card_mount()
+static bool s_pinned = false;                 // карту держат смонтированной из настроек: экраны её не размонтируют
+static bool s_pin_restore = false;            // на время USB-диска закрепление снято, после него - вернуть
 static sd_card_info_t s_cache = { 0 };        // результат последней проверки (карта не смонтирована - берём отсюда)
 
 // Хост и слот SDMMC: общая конфигурация для монтирования FATFS и для «сырого» доступа (режим USB-диск)
@@ -89,16 +91,52 @@ esp_err_t sd_card_mount(void)
 
 void sd_card_unmount(void)
 {
+  if (s_pinned) return;                         // закреплена в настройках: экран SD/плеер её не отпускают
   s_external = false;
   do_unmount();
+}
+
+esp_err_t sd_card_pin(void)
+{
+  if (s_raw_card != NULL) return ESP_ERR_INVALID_STATE;       // карта отдана USB-диску
+  for (int i = 0; s_probe_busy && i < 150; i++) vTaskDelay(pdMS_TO_TICKS(10));
+  const esp_err_t err = do_mount();
+  if (err == ESP_OK) { s_pinned = true; s_external = true; }
+  return err;
+}
+
+void sd_card_unpin(void)
+{
+  s_pinned = false;
+  s_external = false;
+  do_unmount();                                 // «извлечь»: размонтировать сразу
+}
+
+sd_card_state_t sd_card_get_state(void)
+{
+  if (s_raw_card != NULL) return SD_STATE_USB;
+  if (card != NULL) return s_pinned ? SD_STATE_PINNED : SD_STATE_MOUNTED;
+  return SD_STATE_IDLE;
+}
+
+bool sd_card_is_usb_owned(void)
+{
+  return s_raw_card != NULL;
 }
 
 esp_err_t sd_card_raw_open(sdmmc_card_t **out)
 {
   if (out == NULL) return ESP_ERR_INVALID_ARG;
   if (s_raw_card != NULL) { *out = s_raw_card; return ESP_OK; }
-  if (card != NULL) return ESP_ERR_INVALID_STATE;           // сначала sd_card_unmount()
   for (int i = 0; s_probe_busy && i < 150; i++) vTaskDelay(pdMS_TO_TICKS(10));
+  // Карта целиком переходит USB-хосту: FATFS часов снимаем принудительно (даже закреплённую в настройках),
+  // закрепление вернём в sd_card_raw_close()
+  if (card != NULL) {
+    s_pin_restore = s_pinned;
+    s_pinned = false;
+    s_external = false;
+    do_unmount();
+  }
 
   sdmmc_host_t host;
   sdmmc_slot_config_t slot;
@@ -125,6 +163,10 @@ void sd_card_raw_close(void)
   sdmmc_host_deinit();
   free(s_raw_card);
   s_raw_card = NULL;
+  if (s_pin_restore) {                          // карта была закреплена до USB-диска - вернуть
+    s_pin_restore = false;
+    if (do_mount() == ESP_OK) { s_pinned = true; s_external = true; }
+  }
 }
 
 static void fill_info(sd_card_info_t *i)

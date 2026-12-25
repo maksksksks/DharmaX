@@ -44,6 +44,7 @@ typedef struct {
     uint8_t  mac[6];
     // --- Карта SD ---
     bool     sd_mounted;
+    bool     sd_usb;            // карту целиком держит USB-хост (режим «USB-диск»)
     uint64_t sd_total, sd_free;
     // --- Время ---
     time_t   now;

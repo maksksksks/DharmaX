@@ -38,11 +38,13 @@ typedef enum {
 #endif
 #define SVC_USB_CHARGE_ONLY_IMPLEMENTED    0
 
-// После выхода из режима «USB-диск» перезагружать часы (п. 5.3.4 ТЗ). Переключение USB-PHY обратно с TinyUSB на
-// USB-Serial/JTAG без перезагрузки на этой плате не проверено, поэтому по умолчанию 1 (надёжно: BLE-приложение
-// переподключается само, а меню при этом не показывается повторно). Если проверка на плате покажет, что возврат
-// без перезагрузки стабилен, - поставить 0 и записать здесь результат.
-#define SVC_USB_RESTART_AFTER_MSC          1
+// Перезагружать ли часы после выхода из режима «USB-диск» (п. 5.3.4 ТЗ). По умолчанию 0: после остановки TinyUSB
+// внутренний USB-PHY возвращается USB-Serial/JTAG прямой записью в регистры (usb_serial_jtag_ll_phy_enable_external(false)),
+// часы продолжают работать без перезагрузки. Если на плате возврат окажется нестабильным (ПК не видит «Espressif USB
+// JTAG/serial» после отключения диска), поставьте 1 (можно флагом сборки -DSVC_USB_RESTART_AFTER_MSC=1).
+#ifndef SVC_USB_RESTART_AFTER_MSC
+#define SVC_USB_RESTART_AFTER_MSC          0
+#endif
 
 /** Данные события EVT_USB_PLUGGED. silent: подключение «старое» (перезагрузка после режима «USB-диск») - меню не показывать. */
 typedef struct { bool silent; } svc_usb_plug_info_t;

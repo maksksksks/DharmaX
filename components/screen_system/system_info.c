@@ -108,6 +108,7 @@ void system_info_collect(sys_info_t *o)
     // --- Карта SD ---
     // Карту монтирует только экран SD, поэтому здесь sd_card_is_mounted() почти всегда false. Берём живые данные, если
     // карта смонтирована, иначе результат последней проверки (sd_card_probe_async() запускается при открытии экрана)
+    o->sd_usb = sd_card_is_usb_owned();
     sd_card_info_t sdi;
     if (sd_card_get_info(&sdi)) {
         o->sd_mounted = true;

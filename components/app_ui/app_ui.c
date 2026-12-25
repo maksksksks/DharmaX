@@ -18,7 +18,6 @@
 #include "screen_sys_logic.h"
 #include "screen_ir_logic.h"
 #include "screen_aod_logic.h"
-#include "screen_usbdisk_logic.h"
 
 #include "ui_usb_menu.h"
 #include "esp_log.h"
@@ -45,7 +44,6 @@ static const screen_desc_t k_screens[] = {
     { "sys",            screen_sys_create,            screen_sys_destroy            },
     { "ir",             screen_ir_create,             screen_ir_destroy             },
     { "aod",            screen_aod_create,            screen_aod_destroy            },
-    { "usbdisk",        screen_usbdisk_create,        screen_usbdisk_destroy        },   // режим «USB-диск» (п. 5.3)
 };
 
 void app_ui_init(void)

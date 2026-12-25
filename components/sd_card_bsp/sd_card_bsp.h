@@ -30,10 +30,28 @@ void sd_card_probe_async(void);
 bool sd_card_get_info(sd_card_info_t *out);
 
 // ---- «Сырой» доступ к карте без FATFS (режим «USB-диск»: карту целиком отдают USB-хосту) ----
-// Перед открытием карта должна быть размонтирована (sd_card_unmount()). Пока карта открыта так, sd_card_mount() и
-// sd_card_probe() её не трогают. sd_card_raw_close() освобождает хост SDMMC.
+// FATFS часов при открытии снимается принудительно (в том числе закреплённая в настройках; после sd_card_raw_close()
+// закрепление возвращается). Пока карта открыта так, sd_card_mount()/sd_card_pin() отказывают, sd_card_probe() её не трогает.
 esp_err_t sd_card_raw_open(sdmmc_card_t **out);
 void sd_card_raw_close(void);
+
+// ---- Кто сейчас владеет картой ----
+// Сервис карты - единственное место, где она монтируется. Пока карта отдана USB-диску (SD_STATE_USB), sd_card_mount()
+// и sd_card_pin() отказывают всем остальным (ESP_ERR_INVALID_STATE), sd_card_probe() её не трогает.
+typedef enum {
+  SD_STATE_IDLE = 0,        // не смонтирована; экраны монтируют по необходимости
+  SD_STATE_MOUNTED,         // смонтирована экраном SD/плеером на время работы
+  SD_STATE_PINNED,          // смонтирована из настроек и остаётся смонтированной, пока её не извлекут там же
+  SD_STATE_USB,             // карту целиком держит USB-хост (режим «USB-диск»)
+} sd_card_state_t;
+
+sd_card_state_t sd_card_get_state(void);
+bool sd_card_is_usb_owned(void);
+
+// Кнопка в настройках: смонтировать и держать (sd_card_unmount() от экранов при этом игнорируется)...
+esp_err_t sd_card_pin(void);
+// ...и «извлечь»: размонтировать сразу (экран SD и плеер в это время закрыты - настройки открыты вместо них).
+void sd_card_unpin(void);
 
 void SD_card_Init(void);   // оставлено для совместимости, вызывает sd_card_mount()
 float sd_cadr_get_value(void);

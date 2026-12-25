@@ -265,7 +265,8 @@ static void logic_init(void)
     esp_err_t err = sd_card_mount();
     if (err != ESP_OK) {
         lv_obj_remove_flag(lbl_empty_hint, LV_OBJ_FLAG_HIDDEN);
-        lv_label_set_text_fmt(lbl_empty_hint, "SD error:\n%s", esp_err_to_name(err));
+        if (sd_card_is_usb_owned()) lv_label_set_text(lbl_empty_hint, "SD card is in use\nby the USB disk");   // карту держит компьютер
+        else lv_label_set_text_fmt(lbl_empty_hint, "SD error:\n%s", esp_err_to_name(err));
         ESP_LOGW(TAG, "sd_card_mount failed: %s", esp_err_to_name(err));
         return;
     }

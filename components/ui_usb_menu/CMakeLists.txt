@@ -11,4 +11,5 @@ idf_component_register(
         svc_screen_sleep
         sd_card_bsp
         app_nav
+        svc_vibro
 )
