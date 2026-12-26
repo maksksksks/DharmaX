@@ -116,3 +116,45 @@ bool svc_ir_send_nec_repeat(void)
     };
     return ir_transmit_symbols(symbols, 2);
 }
+
+
+static void samsung_build_symbols(rmt_symbol_word_t *out, uint8_t address, uint8_t command)
+{
+    int idx = 0;
+
+    // Header Samsung: 4.5ms mark, 4.5ms space (вместо 9ms/4.5ms у NEC)
+    out[idx++] = (rmt_symbol_word_t){
+        .duration0 = 4500, .level0 = 1,
+        .duration1 = 4500, .level1 = 0,
+    };
+
+    // В Samsung адрес дублируется (addr, addr), а команда инвертируется (cmd, ~cmd)
+    uint32_t data = (uint32_t)address | ((uint32_t)address << 8) |
+                    ((uint32_t)command << 16) | ((uint32_t)(uint8_t)(~command) << 24);
+
+    for (int bit = 0; bit < 32; bit++) {
+        bool one = (data >> bit) & 0x1;
+        out[idx++] = (rmt_symbol_word_t){
+            .duration0 = 560, .level0 = 1,
+            .duration1 = (uint16_t)(one ? 1690 : 560), .level1 = 0,
+        };
+    }
+
+    // Финальный стоп-бит
+    out[idx++] = (rmt_symbol_word_t){
+        .duration0 = 560, .level0 = 1,
+        .duration1 = 1, .level1 = 0,
+    };
+}
+
+bool svc_ir_send_samsung(uint8_t address, uint8_t command)
+{
+    rmt_symbol_word_t symbols[NEC_SYMBOL_COUNT];
+    samsung_build_symbols(symbols, address, command);
+
+    bool ok = ir_transmit_symbols(symbols, NEC_SYMBOL_COUNT);
+    if (ok) {
+        ESP_LOGI(TAG, "sent Samsung addr=0x%02X cmd=0x%02X", address, command);
+    }
+    return ok;
+}

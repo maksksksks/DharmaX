@@ -54,6 +54,6 @@ direct_dependencies:
 - espressif/esp_lcd_sh8601
 - espressif/esp_tinyusb
 - lvgl/lvgl
-manifest_hash: 369ce4b289b3a3a26e641a834a6dd10b277af35621e14d1019940340ce559746
+manifest_hash: 6a474ed10c84b5ec01da6b4dee128f6b0d12047d52a13f4d2d1ac7620da12a60
 target: esp32s3
 version: 2.0.0

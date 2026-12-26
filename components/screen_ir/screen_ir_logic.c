@@ -15,10 +15,18 @@ typedef struct {
     uint8_t command;
 } nec_code_t;
 
-// TODO: заполните реальными кодами после считывания родных пультов
-// (adресс/команда NEC). Пока везде 0x00/0x00 - заготовка под ваши значения.
-// Таблица [устройство][команда].
-static nec_code_t s_code_table[IR_DEVICE_COUNT][IR_CMD_COUNT] = {0};
+static nec_code_t s_code_table[IR_DEVICE_COUNT][IR_CMD_COUNT] = {
+    [IR_DEVICE_SAMSUNG] = {
+        [IR_CMD_POWER]    = { .address = 0x07, .command = 0x02 },
+        [IR_CMD_VOL_UP]   = { .address = 0x07, .command = 0x07 },
+        [IR_CMD_VOL_DOWN] = { .address = 0x07, .command = 0x0B },
+        [IR_CMD_OK]       = { .address = 0x07, .command = 0x23 },
+    },
+    [IR_DEVICE_EXTRA] = {
+        [IR_CMD_POWER]   = { .address = 0x1234, .command = 0x00A1 },
+        // Неуказанные команды автоматически заполнятся нулями {0, 0}
+    },
+};
 
 static bool s_ir_ready = false;
 
@@ -41,7 +49,13 @@ void screen_ir_handle_button(ir_device_t device, ir_cmd_id_t cmd)
     if (code->address == 0 && code->command == 0) {
         ESP_LOGW(TAG, "device=%d cmd=%d: код ещё не задан (0x00/0x00) - заполните s_code_table", device, cmd);
     }
-    svc_ir_send_nec(code->address, code->command);
+
+    if (device == IR_DEVICE_SAMSUNG) {
+        svc_ir_send_samsung(code->address, code->command);
+    } else {
+        svc_ir_send_nec(code->address, code->command);
+    }
+    //svc_ir_send_nec(code->address, code->command);
 }
 
 static void logic_deinit(void)
